@@ -20,6 +20,7 @@ Bilecik şehir merkezi için **DEM tabanlı drenaj ağı senaryolarını** üret
 - [Testler](#testler)
 - [Sınırlılıklar](#sınırlılıklar)
 - [Kaynakça](#kaynakça)
+- [Lisans](#lisans)
 
 ## Ne yapar?
 
@@ -136,6 +137,65 @@ Tüm çıktılar `ciktilar/` altına yazılır:
 | `rapor/` | `Bilecik_Drenaj_Akademik_Rapor.pdf`: metodoloji, parametreler, bulgular, kalite kontrol, sınırlılıklar, kaynakça |
 | `kayitlar/` | `provenans.json` (kaynak SHA-256, algoritma sürümleri, işlem kaydı), `kalite_kontrol.json`, `durum_raporu.md/.json`, `islem_*.log` |
 | `_calisma/` | Girdi kopyaları ve ara ürünler (önbellek; silinebilir) |
+
+### Ölçüm çıktıları nerede?
+
+Her ölçümün yazıldığı dosya aşağıda listelenmiştir. Yollar proje kök dizinine göredir. Tablolar hem CSV olarak
+hem de `ciktilar/tablolar/Bilecik_Drenaj_Analiz_Tablolari.xlsx` içinde aynı adlı sayfada bulunur.
+
+**Drenaj senaryoları ve Strahler**
+
+| Ölçüm | Dosya |
+|---|---|
+| Senaryo eşikleri (ha, m², gerçek hücre eşdeğeri), toplam uzunluk, drenaj yoğunluğu, segment sayısı, maks. Strahler, kenar etkili uzunluk | `ciktilar/tablolar/senaryo_istatistikleri.csv` |
+| Strahler sırasına göre uzunluk (km), segment sayısı, Horton akarsu sayısı | `ciktilar/tablolar/strahler_uzunluklari.csv` |
+| Çatallanma oranları (Rb) | `ciktilar/tablolar/catallanma_oranlari.csv` |
+| Segment bazında uzunluk, memba alanı, kot, eğim, kenar etkisi, kırma üzerinde olma | `ciktilar/tablolar/drenaj_segmentleri.csv` ve `ciktilar/qgis/analiz_sonuclari.gpkg` → `drenaj_S0_5ha`, `drenaj_S2_5ha`, `drenaj_S5ha` |
+| Strahler rasterları | `ciktilar/qgis/rasterler/strahler_S0_5ha.tif`, `strahler_S2_5ha.tif`, `strahler_S5ha.tif` |
+| Akış birikimi (ha, gerçek alan) | `ciktilar/qgis/rasterler/akis_birikimi_ha.tif` |
+| Gerçek (elipsoidal) hücre alanı | `ciktilar/qgis/rasterler/hucre_alani_m2.tif` |
+
+**Altyapı karşılaştırması (kesişim ve yakınlık)**
+
+| Ölçüm | Dosya |
+|---|---|
+| Sınıf × hat × senaryo: medyan/P90 mesafe, net uzunluk, kesişim sayısı, 15/30/60/100 m tampon içi uzunluk ve oran | `ciktilar/tablolar/altyapi_yakinlik_kesisim.csv` |
+| Öğe bazında mesafe, en yakın Strahler, kesişim sayısı, katkı alanı, kararlılık sınıfı | `ciktilar/tablolar/altyapi_oge_bazinda.csv` ve GeoPackage → `altyapi_*` katmanları |
+| Akım yolu × hat kesişim noktaları (koordinat, Strahler, katkı alanı) | `ciktilar/tablolar/kesisim_noktalari.csv` ve GeoPackage → `kesisim_noktalari` |
+| Kapsama alanındaki akım yollarının yağmur suyu hattına mesafesi (≤30 / 30–100 / >100 m) | `ciktilar/tablolar/akim_yolu_altyapi_karsilanma.csv` ve GeoPackage → `akim_yolu_altyapi_mesafesi_*` |
+| CAD geometri denetimi (ham, yinelenen, aykırı, kullanılan öğe) | `ciktilar/tablolar/altyapi_geometri_denetimi.csv` |
+| Bina karşılaştırması (yalnızca bina verisi varsa üretilir) | `ciktilar/tablolar/bina_karsilastirma.csv` ve GeoPackage → `bina_karsilastirma` |
+
+**Senaryo kararlılığı**
+
+| Ölçüm | Dosya |
+|---|---|
+| Öğe kararlılığı (3/3 yakın, eşiğe duyarlı, 0/3 uzak) | `ciktilar/tablolar/kararlilik_oge.csv` |
+| Senaryolar arası mesafe aralığı ve değişim katsayısı | `ciktilar/tablolar/kararlilik_mesafe_duyarlilik.csv` |
+| Aynı hücrede Strahler sırasının eşiğe göre kayması | `ciktilar/tablolar/kararlilik_strahler_kaymasi.csv` |
+| DEM yöntemine duyarlılık (hibrit ve yalnız doldurma, Jaccard) | `ciktilar/tablolar/kararlilik_dem_yontemi.csv` |
+| Ekip senaryosu ile örtüşme ve Spearman ρ | `ciktilar/tablolar/ekip_senaryosu_karsilastirma.csv` |
+| Ekip sınıfı × model Strahler çapraz tablosu | `ciktilar/tablolar/ekip_sinif_strahler_capraz.csv` |
+
+**DEM ön işleme, kalite kontrol ve provenans**
+
+| Ölçüm | Dosya |
+|---|---|
+| Kırma yolları (maks. kazı, uzunluk, çöküntü derinliği) | `ciktilar/tablolar/dem_kirma_yollari.csv` ve GeoPackage → `dem_kirma_yollari` |
+| DEM değişimi (koşullu − orijinal, m) | `ciktilar/qgis/rasterler/dem_degisim_m.tif` |
+| Tüm kalite kontrol denetimleri ve sonuçları | `ciktilar/tablolar/kalite_kontrol.csv`, `ciktilar/kayitlar/kalite_kontrol.json` |
+| Kullanılan parametreler | `ciktilar/tablolar/parametreler.csv` |
+| Aşama durumları ve süreleri | `ciktilar/tablolar/adim_durumlari.csv`, `ciktilar/kayitlar/durum_raporu.md`, `durum_raporu.json` |
+| Kaynak ve çıktı SHA-256 değerleri, algoritma sürümleri, işlem kaydı | `ciktilar/kayitlar/provenans.json` |
+| Ayrıntılı işlem günlüğü | `ciktilar/kayitlar/islem_YYYYAAGG_SSDDSS.log` |
+
+**Görsel çıktılar**
+
+| Çıktı | Dosya |
+|---|---|
+| Haritalar (300 DPI, PNG + PDF) | `ciktilar/haritalar/01_…` – `11_qgis_yerlesim_A3_drenaj_altyapi` |
+| Grafikler | `ciktilar/grafikler/g1_strahler_uzunluk`, `g2_horton`, `g3_mesafe_dagilimi`, `g4_kararlilik` |
+| Akademik rapor | `ciktilar/rapor/Bilecik_Drenaj_Akademik_Rapor.pdf` (HTML kaynağı aynı klasörde) |
 
 ### GeoPackage katmanları (`analiz_sonuclari.gpkg`)
 
@@ -268,3 +328,9 @@ ve yapılandırma tutarlılığı.
 - O'Callaghan, J.F. & Mark, D.M. (1984). The extraction of drainage networks from digital elevation data. *CVGIP*, 28(3), 323–344.
 - Strahler, A.N. (1957). Quantitative analysis of watershed geomorphology. *Transactions AGU*, 38(6), 913–920.
 - Wang, L. & Liu, H. (2006). An efficient method for identifying and filling surface depressions in digital elevation models. *IJGIS*, 20(2), 193–213.
+
+## Lisans
+
+Kod [MIT Lisansı](LICENSE) ile lisanslanmıştır. `vendor/` altındaki openpyxl ve et_xmlfile kendi lisanslarına tabidir
+(lisans dosyaları ilgili `*.dist-info` klasörlerindedir). Analizde kullanılan DEM ve CAD verileri bu repoya dahil
+değildir ve bu lisansın kapsamında değildir.
