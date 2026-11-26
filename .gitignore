@@ -1,0 +1,15 @@
+# Veriler ve çıktılar repoya dahil değildir (boyut + üçüncü taraf altyapı verisi)
+veriler/
+ciktilar/
+analizler/
+*.qgz
+*.qgs
+*.qgd
+PROJE_OZETI.md
+
+# Python / sistem
+__pycache__/
+*.pyc
+.DS_Store
+*.aux.xml
+.claude/
