@@ -118,11 +118,17 @@ def calistir(bag: Baglam) -> dict:
         bag.kk("Eksik XREF", "UYARI", f"{len(df)} kayıt / {df['xref_adi'].nunique()} farklı",
                "imar, Alım ve Altyapılar çizimleri yok (bina, yol, mevcut altyapı)", "Veri")
 
-    # --- bina verisi
-    bina = sorted(list(Y.BINA_KLASORU.glob("*.gpkg")) + list(Y.BINA_KLASORU.glob("*.shp"))) if Y.BINA_KLASORU.exists() else []
-    env["bina_kaynaklari"] = [str(b) for b in bina]
-    if not bina:
-        bag.kk("Bina verisi", "UYARI", "yok", f"{Y.BINA_KLASORU.relative_to(Y.PROJE_KOKU)} boş/yok; bina modülü veri bekliyor", "Veri")
+    # --- v2 ek veriler: bina (Netcad), boru envanteri, OSM, jeoit
+    from . import ek_veri as E
+
+    env["ek_veriler"] = {}
+    for grup, dosyalar in [("bina", E.ncz_kaynaklari()), ("borular", E.boru_kaynaklari()),
+                           ("osm", [Y.OSM_KLASORU / v for v in Y.OSM_DOSYALARI.values() if (Y.OSM_KLASORU / v).exists()]),
+                           ("jeoit", [p for p in [E.jeoit_yolu()] if p])]:
+        env["ek_veriler"][grup] = {p.name: {"yol": p, "sha256": sha256(p), "boyut_bayt": p.stat().st_size} for p in dosyalar}
+        if not dosyalar:
+            bag.kk(f"Ek veri: {grup}", "UYARI", "yok", "ilgili doğrulama/maruziyet adımları VERİ BEKLİYOR olur", "Veri")
+    env["bina_kaynaklari"] = [str(p) for p in E.ncz_kaynaklari()]
 
     # --- DEM bilinen sorunlar
     dem = env["rasterler"]["dem_utm35_30m"]

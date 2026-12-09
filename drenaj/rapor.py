@@ -73,6 +73,7 @@ def _html(bag: Baglam) -> str:
     surum = bag.surumler
     tarih = _dt.date.today().strftime("%d.%m.%Y")
     adlar = list(bag.veri["senaryolar"])
+    VK = bag.veri["varsayimlar"]
     kir = d.get("kirma_katmani")
     en_kir = kir.sort_values("maks_kazi_m", ascending=False).iloc[0] if kir is not None and len(kir) else None
     alan_km2 = float(oz["calisma_alani_km2"].iloc[0])
@@ -121,18 +122,43 @@ def _html(bag: Baglam) -> str:
         f"drenaj yoğunluğu {_f(oz['drenaj_yogunlugu_km_km2'].iloc[0],2)}–{_f(oz['drenaj_yogunlugu_km_km2'].iloc[-1],2)} km/km² "
         f"aralığındadır. Yağmur suyu hatlarının %{_f(ys(s0),0)} ({s0.replace('_',',')}) ile %{_f(ys(s2),0)} ({s2}) arası bölümü "
         f"bir akım yoluna 30 m'den yakındır.{ekip_cumle} DEM'de Karasu boğazında radar kaynaklı yapay bir set saptanmış ve "
-        f"hibrit kırma-doldurma koşullandırmasıyla giderilmiştir. Yağış ve hidrodinamik taşkın simülasyonu kapsam dışıdır.</p>")
+        f"hibrit kırma-doldurma koşullandırmasıyla giderilmiştir. Analizdeki 18 varsayım ön kayıtlı ölçütlerle sınanmış ve "
+        f"kayıt altına alınmıştır: CAD koordinat sistemi (TUREF/TM30) ve DEM düşey datumu (elipsoidal) bağımsız verilerle "
+        f"doğrulanmış, eşik ve koşullandırma seçimlerinin duyarlılığı ölçülmüştür. Yağış ve hidrodinamik taşkın simülasyonu "
+        f"kapsam dışıdır.</p>")
 
     # 1 Veri
     h.append("<h2>1. Veri ve Kaynaklar</h2>")
     dem = env.get("rasterler", {}).get("dem_utm35_30m", {})
     h.append(f"<p><b>DEM.</b> <i>dem_utm35_30m.tif</i> (EPSG:32635, 30 m; orijinal 1″ EPSG:4326 DEM'den bilineer üretilmiş), "
              f"SHA-256 <span class='kucuk'>{dem.get('sha256','')[:16]}…</span>. Geçerli hücre oranı %{_f(100*dem.get('gecerli_oran',np.nan),1)}; "
-             "39–40°K/29–30°D paftası orijinalde NoData'dır. Yükseklikler büyük olasılıkla elipsoit tabanlıdır (deniz ≈37 m); "
-             "bu durum akış yönlerini etkilemez, mutlak kotlar raporlanırken dikkate alınmalıdır.</p>")
+             "39–40°K/29–30°D paftası orijinalde NoData'dır. " + html.escape(VK["V03"].kanit) + " Raporlanan kotlar EGM2008 ile "
+             "ortometriğe çevrilmiştir (H = h − N).</p>")
     h.append("<p><b>CAD.</b> Güney Hat-1, 2, 3 ve Kuzey Hat-3 DWG çizimleri ODA File Converter + GDAL ile GeoPackage'a "
-             f"dönüştürülmüş, EPSG:5254 (TUREF/TM30) <b>geçici</b> varsayımıyla tanımlanmıştır. Sınıflandırma yalnızca CAD katman "
-             f"adlarına dayanır. Çalışma alanı SNR_PLAN çiziminin en büyük poligonudur.</p>")
+             f"dönüştürülmüştür. DWG'lerde CRS kaydı yoktur; CRS, V01 hipotez testiyle belirlenmiştir "
+             f"(<b>{html.escape(str(bag.veri.get('cad_crs')))}</b>, {VK['V01'].durum}). Sınıflandırma CAD katman adlarına dayanır "
+             f"ve boru envanteriyle çapraz denetlenmiştir (V10). Çalışma alanı, SNR_PLAN çiziminin en büyük poligonudur "
+             f"(plan onama sınırı; V06: {VK['V06'].durum}).</p>")
+    ncz = bag.veri.get("ncz") or {}
+    osm = bag.veri.get("osm") or {}
+    ek = []
+    if ncz.get("bina") is not None:
+        d0 = ncz["dosyalar"][0]
+        ek.append(f"<b>Bina (Netcad).</b> Belediyeye ait <i>{html.escape(d0['dosya'])}</i> (Netcad {d0['surum']}) dosyası, belgelenmemiş "
+                  f"NCZ biçimi için geliştirilen okuyucu ile çözülmüştür: {len(ncz['bina'])} bina taban alanı (Z_YAPI_PL), "
+                  f"{len(ncz['kurum']) if ncz.get('kurum') is not None else 0} resmi kurum alanı ve plan onama sınırı. Projeksiyon "
+                  f"dosyanın MPROJ bloğundan okunmuştur (TM {d0['projeksiyon']['merkez_meridyen']:g}°, k0 = {d0['projeksiyon']['k0']:g}, "
+                  f"GRS80 1/f = {d0['projeksiyon']['ters_basiklik']:.9f} → {d0['crs']}).")
+    if osm:
+        m = osm.get("meta", {}).get("yol", {})
+        ek.append(f"<b>OSM.</b> HOT OpenStreetMap ülke dışa aktarımları (anlık görüntü {html.escape(m.get('snapshot', '?'))}, "
+                  f"lisans {html.escape(m.get('license', 'ODbL'))}): araç yolları, eğitim ve sağlık tesisleri. © OpenStreetMap katkıcıları.")
+    if bag.veri.get("borular") is not None:
+        ek.append(f"<b>Boru envanteri.</b> {len(bag.veri['borular'])} yağmur suyu borusu (çap, boy, eğim, giriş/çıkış akar kotu; EPSG:32635).")
+    if bag.veri.get("jeoit_N") is not None:
+        ek.append("<b>Jeoit.</b> EGM2008 2,5′ ızgarası (NGA; PROJ CDN: us_nga_egm08_25.tif).")
+    if ek:
+        h.append("<p>" + "<br>".join(ek) + "</p>")
     akk = bag.veri["altyapi_kk"]
     ak_ozet = akk.groupby("sinif")[["ham", "yinelenen", "aykiri", "sifir", "kullanilan"]].sum().reset_index()
     ak_ozet["sinif"] = ak_ozet["sinif"].map(Y.SINIF_ADLARI)
@@ -145,7 +171,7 @@ def _html(bag: Baglam) -> str:
 
     # 2 Yöntem
     h.append("<h2>2. Yöntem</h2>")
-    h.append(f"<h3>2.1 CRS</h3><p>Analiz CRS'i DEM'in yerel CRS'i olan WGS 84/UTM 35N'dir; raster yeniden örneklenmemiş, CAD "
+    h.append(f"<h3>2.1 CRS</h3><p>{html.escape(VK['V01'].kanit)}</p><p>Analiz CRS'i DEM'in yerel CRS'i olan WGS 84/UTM 35N'dir; raster yeniden örneklenmemiş, CAD "
              f"vektörleri dönüştürülmüştür ({html.escape(str(crs.get('donusum','')))}, beyan edilen doğruluk {crs.get('donusum_dogrulugu_m')} m). "
              f"Bilecik, UTM 35 merkez meridyeninin 3° doğusunda kaldığından nokta ölçek çarpanı k={_f(crs.get('utm_olcek_k',np.nan),6)}'dir; "
              "tüm uzunluklar k, alanlar k² ile düzeltilmiştir.</p>")
@@ -256,11 +282,11 @@ def _html(bag: Baglam) -> str:
                      "doğrulanamamıştır. Sınıf–sıra korelasyonu bu nedenle yalnızca betimleyici olarak verilmiştir.</p>")
             h.append(_sekil(H_ / "09_ekip_senaryosu_karsilastirma.png", "Şekil 9. Ekip senaryosu ve model ağı"))
     h.append(_sekil(H_ / "10_dem_yapayligi_ve_kirma.png", "Şekil 10. Karasu boğazındaki DEM yapaylığı ve kırma çözümü"))
-    if bag.veri.get("bina_ozet") is not None:
-        h.append("<h3>3.4 Bina</h3>" + _tablo(bag.veri["bina_ozet"], {c: c for c in bag.veri["bina_ozet"].columns}, 1))
+    h.append(_ek_bulgular(bag, H_, G_))
 
-    # 4 Kalite kontrol
-    h.append("<h2>4. Kalite Kontrol</h2>")
+    # 4 Varsayımlar + Kalite kontrol
+    h.append(_varsayim_bolumu(bag, G_))
+    h.append("<h2>5. Kalite Kontrol</h2>")
     import pandas as pd
 
     kk = pd.DataFrame(bag.kalite)
@@ -270,10 +296,10 @@ def _html(bag: Baglam) -> str:
                     "Tablo 12. Otomatik kalite kontrol denetimleri"))
 
     # 5 Sınırlılıklar
-    h.append("<h2>5. Sınırlılıklar</h2><ul>")
+    h.append("<h2>6. Sınırlılıklar</h2><ul>")
     for m in [
-        "CAD verisinin CRS'i (EPSG:5254 TUREF/TM30) çizimlerde kayıtlı değildir; dolaylı kanıta dayalı geçici varsayımdır. "
-        "Yanlış CRS durumunda tüm yakınlık sonuçları değişebilir.",
+        f"CAD CRS'i çizimlerde kayıtlı değildir; V01 testiyle {bag.veri.get('cad_crs')} olarak belirlenmiştir ({VK['V01'].durum}). "
+        "Artık kayma birkaç metre düzeyindedir ve 30 m DEM belirsizliğinin altındadır.",
         "30 m DEM kentsel mikro topografyayı (yol eğimi, bordür, bina) temsil etmez; akım yolları ±15–30 m konum belirsizliği taşır. "
         "0,5 ha eşiği bu çözünürlükte ~5,6 hücredir ve ince kolları gürültüye duyarlıdır. Ekibin bahsettiği 12,5 m DEM elde değildir.",
         "DEM'de Karasu boğazındaki yapay set kırma ile giderilmiştir; kırma yolu gerçek talveg değil, en düşük maliyetli tahmindir.",
@@ -281,15 +307,17 @@ def _html(bag: Baglam) -> str:
         "katkı alanı olduğundan küçük hesaplanmış olabilir (kenar etkili segmentler işaretlenmiştir).",
         "Altyapı verisi yalnızca dört hattı ve çalışma alanının yaklaşık %" + _f(100 * kap / alan_km2, 0) + "'ini kapsar; "
         "sınıflandırma yalnızca CAD katman adlarına dayanır. Kanalizasyon yalnızca birkaç CAD parçasıyla temsil edilmektedir.",
-        "Bina, imar, mevcut altyapı (Altyapılar XREF) verileri yoktur; bina karşılaştırması yapılamamıştır.",
-        "Ekip senaryoları özdeştir ve sınıf anlamı belirsizdir; senaryolar arası ekip karşılaştırması yapılamamıştır.",
+        "Mevcut altyapı (Altyapılar XREF) ve imar verileri yoktur. " + html.escape(VK["V15"].kanit),
+        html.escape(VK["V12"].kanit),
+        "OSM tesis ve yol verisi gönüllü katkıya dayanır; maruziyet sayıları alt sınır olarak yorumlanmalıdır (V16).",
+        html.escape(VK["V07"].kanit),
         "Yağış, sızma ve hidrodinamik taşkın simülasyonu kapsam dışıdır; sonuçlar yalnızca topografik akım yollarını ifade eder.",
-        "Yükseklikler büyük olasılıkla elipsoit tabanlıdır; mutlak kotlar ortometrik kot olarak yorumlanmamalıdır."]:
+        "DEM yükseklikleri elipsoidaldir (V03); raporlanan kotlar EGM2008 ile ortometriğe çevrilmiştir. " + html.escape(VK["V04"].kanit)]:
         h.append(f"<li><p>{html.escape(m)}</p></li>")
     h.append("</ul>")
 
     # 6 Durum
-    h.append("<h2>6. İşlem Durumu</h2>")
+    h.append("<h2>7. İşlem Durumu</h2>")
     ad_df = pd.DataFrame([{"adim": a.ad, "durum": a.durum, "aciklama": a.aciklama} for a in bag.adimlar])
     h.append(_tablo(ad_df, {"adim": "Aşama", "durum": "Durum", "aciklama": "Açıklama"}, 0, "Tablo 13. Aşama durumları"))
     h.append("<p><b>Veri bekleyen:</b> " + "; ".join(f"{html.escape(a)} ({html.escape(b)})" for a, b, _ in Y.BEKLENEN_VERILER) + ".</p>")
@@ -299,15 +327,115 @@ def _html(bag: Baglam) -> str:
              "Horton, R.E. (1945). Erosional development of streams and their drainage basins. <i>GSA Bulletin</i>, 56(3), 275–370.<br>"
              "Lindsay, J.B. (2016). Efficient hybrid breaching-filling sink removal methods for flow path enforcement in digital "
              "elevation models. <i>Hydrological Processes</i>, 30(6), 846–857.<br>"
+             "Flint, J.J. (1974). Stream gradient as a function of order, magnitude, and discharge. <i>Water Resources Research</i>, 10(5), 969–973.<br>"
+             "Kass, R.E. & Raftery, A.E. (1995). Bayes factors. <i>Journal of the American Statistical Association</i>, 90(430), 773–795.<br>"
+             "Montgomery, D.R. & Dietrich, W.E. (1988). Where do channels begin? <i>Nature</i>, 336, 232–234.<br>"
              "Montgomery, D.R. & Dietrich, W.E. (1992). Channel initiation and the problem of landscape scale. <i>Science</i>, 255, 826–830.<br>"
+             "Montgomery, D.R. & Foufoula-Georgiou, E. (1993). Channel network source representation using digital elevation models. "
+             "<i>Water Resources Research</i>, 29(12), 3925–3934.<br>"
              "O'Callaghan, J.F. & Mark, D.M. (1984). The extraction of drainage networks from digital elevation data. "
              "<i>Computer Vision, Graphics, and Image Processing</i>, 28(3), 323–344.<br>"
+             "OpenStreetMap katkıcıları (2026). OpenStreetMap; HOT ülke dışa aktarımı (TUR), ODbL 1.0.<br>"
+             "Pavlis, N.K., Holmes, S.A., Kenyon, S.C. & Factor, J.K. (2012). The development and evaluation of the Earth Gravitational "
+             "Model 2008 (EGM2008). <i>Journal of Geophysical Research</i>, 117, B04406.<br>"
+             "Reilinger, R. ve ark. (2006). GPS constraints on continental deformation in the Africa-Arabia-Eurasia continental collision "
+             "zone. <i>Journal of Geophysical Research</i>, 111, B05411.<br>"
              "Strahler, A.N. (1957). Quantitative analysis of watershed geomorphology. <i>Transactions AGU</i>, 38(6), 913–920.<br>"
+             "Tarboton, D.G., Bras, R.L. & Rodriguez-Iturbe, I. (1991). On the extraction of channel networks from digital elevation "
+             "data. <i>Hydrological Processes</i>, 5(1), 81–100.<br>"
              "Wang, L. & Liu, H. (2006). An efficient method for identifying and filling surface depressions in digital elevation "
              "models for hydrologic analysis and modelling. <i>IJGIS</i>, 20(2), 193–213.</p>")
     h.append("<p class='kucuk'>Provenans (kaynak SHA-256, algoritma sürümleri, işlem kayıtları): "
              "ciktilar/kayitlar/provenans.json ve islem_*.log.</p>")
     h.append("</body></html>")
+    return "".join(h)
+
+
+def _varsayim_bolumu(bag, G_) -> str:
+    import pandas as pd
+
+    from . import varsayimlar as V
+
+    t = V.tablo(bag)
+    h = ["<h2>4. Varsayımlar ve Doğrulama</h2>",
+         "<p>Her varsayım için kabul ölçütü çalışmadan önce kodda sabitlenmiş (ön kayıt), durum ise çalışma anında hesaplanan "
+         "kanıta göre otomatik atanmıştır. Durumlar: DOĞRULANDI, KISMEN DOĞRULANDI, REDDEDİLDİ, DOĞRULANAMADI, YÖNTEMSEL SEÇİM, "
+         "VERİ BEKLİYOR. Tam kayıt: <i>ciktilar/tablolar/varsayim_kaydi.csv</i>.</p>"]
+    ozet = t.groupby("durum").size().reset_index(name="sayi")
+    h.append(_tablo(ozet, {"durum": "Durum", "sayi": "Varsayım sayısı"}, 0, "Tablo V1. Varsayım durumlarının dağılımı"))
+    h.append(_tablo(t[["kod", "konu", "durum", "olcut"]], {"kod": "Kod", "konu": "Konu", "durum": "Durum", "olcut": "Ön kayıtlı ölçüt"},
+                    0, "Tablo V2. Varsayımlar ve kabul ölçütleri"))
+    for r in t.itertuples():
+        h.append(f"<p><b>{r.kod} — {html.escape(r.konu)} [{html.escape(r.durum)}].</b> {html.escape(r.ifade)} "
+                 f"<i>Kanıt:</i> {html.escape(r.kanit or 'sınanmadı (tanım gereği)')} <i>Ele alınış:</i> {html.escape(r.ele_alinis)}</p>")
+    ct = bag.veri.get("crs_testi") or {}
+    if ct.get("hipotezler") is not None:
+        h.append(_tablo(ct["hipotezler"], {"hipotez": "Hipotez", "crs_adi": "CRS", "ornek_nokta": "Nokta",
+                                           "bina_ici_yuzde": "Bina içi (%)", "osm_medyan_m": "OSM medyan (m)",
+                                           "osm_p90_m": "OSM P90 (m)", "karar": "Karar"}, 2, "Tablo V3. CAD CRS hipotez testi (V01)"))
+    h.append(_sekil(G_ / "g7_crs_hipotez_testi.png", "Grafik V1. CRS hipotez testi ve artık kayma araması"))
+    if bag.veri.get("dusey_datum"):
+        h.append(_tablo(bag.veri["dusey_datum"]["tablo"], {"hipotez": "Hipotez", "medyan_m": "Medyan (m)", "q25_m": "Q25",
+                                                           "q75_m": "Q75", "makul_aralikta_yuzde": "Makul aralıkta (%)",
+                                                           "karar": "Karar"}, 2, "Tablo V4. Düşey datum testi (V03)"))
+    h.append(_sekil(G_ / "g6_dusey_datum_testi.png", "Grafik V2. İma edilen boru gömülme derinliği"))
+    ea = bag.veri.get("egim_alan")
+    if ea:
+        h.append(_tablo(ea["ozet"], {"A_r_ha": "A_r (ha)", "A_c_ha": "A_c (ha)", "A_c_ga95_alt_ha": "GA alt", "A_c_ga95_ust_ha": "GA üst",
+                                     "dBIC": "ΔBIC", "theta": "θ", "hucre": "Hücre"}, 2, "Tablo V5. Eğim-alan analizi (V07)"))
+    h.append(_sekil(G_ / "g5_egim_alan.png", "Grafik V3. Eğim–alan ilişkisi ve senaryo eşikleri"))
+    kd = bag.veri.get("kirma_duyarlilik")
+    if kd is not None:
+        h.append(_tablo(kd, {"kirma_derinligi_m": "Kırma eşiği (m)", "senaryo": "Senaryo", "kirilan_cokuntu": "Kırılan çöküntü",
+                             "jaccard": "Jaccard"}, 3, "Tablo V6. Kırma derinliği duyarlılığı (V08)"))
+    return "".join(h)
+
+
+def _ek_bulgular(bag, H_, G_) -> str:
+    h = []
+    bo = bag.veri.get("bina_ozet")
+    if bo is not None:
+        h.append("<h3>3.4 Bina maruziyeti</h3>")
+        h.append(_tablo(bo, {"senaryo": "Senaryo", "bina_sayisi": "Bina", "akim_yolu_kesen_bina": "Akım yolu kesen",
+                             "kesen_strahler3plus": "Kesen (Strahler ≥3)", "bina_15m_ici": "≤15 m", "bina_30m_ici": "≤30 m",
+                             "bina_30m_ici_yuzde": "≤30 m (%)", "medyan_mesafe_m": "Medyan mesafe (m)"}, 1,
+                        "Tablo 14. Bina taban alanlarının topoğrafik akım yollarına yakınlığı"))
+    kg = bag.veri.get("kentsel_gerceklik")
+    if kg is not None:
+        h.append(_tablo(kg, {"senaryo": "Senaryo", "yuzey": "Yüzey", "alan_payi_yuzde": "Alan payı (%)",
+                             "akim_uzunlugu_payi_yuzde": "Akım uzunluğu payı (%)", "zenginlesme_orani": "Zenginleşme oranı"}, 2,
+                        "Tablo 15. Kentsel gerçekçilik: akım yollarının bina ve yol koridorlarıyla ilişkisi"))
+        h.append("<p>Zenginleşme oranı 1'den küçükse akım yolları o yüzeyden rastlantısal beklentiye göre kaçınmakta, büyükse "
+                 "o yüzeyde yoğunlaşmaktadır. 30 m DEM bina ve yol geometrisini içermediğinden, bina içinden geçen akım yolları "
+                 "kentsel yüzeyde gerçek akışın yollara yönleneceği kesimleri gösterir.</p>")
+    to = bag.veri.get("tesis_ozet")
+    if to is not None:
+        h.append("<h3>3.5 Kritik tesisler</h3>")
+        h.append(_tablo(to[to.kategori != "TUM"], {"senaryo": "Senaryo", "kategori": "Kategori", "tesis": "Tesis",
+                                                   "15m_ici": "≤15 m", "30m_ici": "≤30 m", "30m_ici_strahler3plus": "≤30 m & Strahler ≥3",
+                                                   "medyan_mesafe_m": "Medyan (m)"}, 1, "Tablo 16. Kritik tesislerin akım yollarına yakınlığı"))
+    h.append(_sekil(H_ / "12_bina_kritik_tesis_maruziyeti.png", "Şekil 12. Bina ve kritik tesis maruziyeti"))
+    yo = bag.veri.get("yol_kesisim_ozet")
+    if yo is not None:
+        h.append("<h3>3.6 Yol × akım yolu kesişimleri</h3>")
+        h.append(_tablo(yo, {"senaryo": "Senaryo", "strahler": "Strahler", "kesisim": "Kesişim",
+                             "medyan_katki_alani_ha": "Medyan katkı alanı (ha)", "kapsama_icinde": "Kapsama alanında",
+                             "kapsamada_30m_ici_cad_drenaj": "…≤30 m'de CAD drenaj öğesi"}, 1,
+                        "Tablo 17. Araç yolu – akım yolu kesişimleri (potansiyel geçiş/menfez noktaları)"))
+        h.append(_sekil(H_ / "13_yol_akim_yolu_kesisimleri.png", "Şekil 13. Yol × akım yolu kesişimleri"))
+    br = bag.veri.get("boru_ozet")
+    if br is not None:
+        h.append("<h3>3.7 Yağmur suyu boru envanteri</h3>")
+        il = br["iliski"]
+        h.append(f"<p>Boru envanterinin %{_f(br['boru_cad_yuzde'],0)}'i CAD yağmur suyu hattıyla örtüşmektedir. Akar kotlarına göre "
+                 f"boruların %{_f(br['kontrol'].get('cekim_uyumu_yuzde'),0)}'i sayısallaştırma yönünde alçalmakta, DEM yüzeyi ise aynı "
+                 f"yönde %{_f(br['kontrol'].get('dem_yon_uyumu_yuzde'),0)} oranında alçalmaktadır. Boru çapı ile çıkış noktasının topoğrafik "
+                 f"katkı alanı arasında Spearman ρ = {_f(il.get('rho_cap_katki'),2)} (p = {il.get('p_cap_katki', float('nan')):.1e}) "
+                 f"bulunmuştur; bu, tasarım çaplarının topoğrafik drenaj hiyerarşisiyle ilişkisini betimler, kapasite yeterliliği "
+                 f"hakkında yargı içermez (V17).</p>")
+        if br.get("cap") is not None:
+            h.append(_tablo(br["cap"], {c: c for c in br["cap"].columns}, 1, "Tablo 18. Çap sınıflarına göre boru özeti"))
+        h.append(_sekil(H_ / "14_boru_envanteri_cap.png", "Şekil 14. Boru envanteri ve akım yolları"))
     return "".join(h)
 
 

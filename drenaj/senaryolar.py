@@ -94,6 +94,10 @@ def calistir(bag: Baglam) -> dict:
     raster_yaz(R / "dem_degisim_m.tif", np.where(gec, z - z0, -9999).astype(np.float32), gt, wkt, -9999)
     raster_yaz(R / "hucre_alani_m2.tif", np.where(gec, alan, -1).astype(np.float32), gt, wkt, -1)
 
+    from . import ek_veri as E
+
+    N = E.jeoit_izgarasi(gt, z.shape, wkt)   # EGM2008; yoksa kotlar elipsoidal raporlanır
+    Nf = N.ravel() if N is not None else None
     senaryolar = {}
     ozet_satir = []
     sira_satir = []
@@ -127,7 +131,9 @@ def calistir(bag: Baglam) -> dict:
             kay.append({
                 "segment_id": f"{ad}-{k+1:06d}", "senaryo": ad, "esik_ha": ha, "strahler": L["sira"],
                 "kaynak_segment": L["kaynak"], "uzunluk_m": uz, "memba_alani_ha": float(acc[alt] / 1e4),
-                "kot_bas_m": kot_bas, "kot_son_m": kot_son,
+                "kot_bas_elipsoidal_m": kot_bas, "kot_son_elipsoidal_m": kot_son,
+                "kot_bas_m": kot_bas - float(Nf[hc[0]]) if Nf is not None else np.nan,
+                "kot_son_m": kot_son - float(Nf[hc[-1]]) if Nf is not None else np.nan,
                 "egim_yuzde": float((kot_bas - kot_son) / uz * 100) if uz > 0 else 0.0,
                 "kenar_etkisi": bool(kenar_etki[alt]),
                 "kirma_uzerinde": bool(kazi.ravel()[hc].any()),
@@ -160,6 +166,13 @@ def calistir(bag: Baglam) -> dict:
         bag.islem("Strahler sıralaması (Strahler 1957)", senaryo=ad, esik_m2=esik)
 
     ozet = pd.DataFrame(ozet_satir)
+    from . import varsayimlar as V
+
+    V.guncelle(bag, "V09", V.KISMEN,
+               f"Katkı alanı DEM NoData'sına veya analiz alanı kenarına değen akarsu uzunluğu (çalışma alanı): "
+               + "; ".join(f"{r.senaryo} {r.kenar_etkili_uzunluk_km:.2f} km / {r.toplam_uzunluk_km:.1f} km" for r in ozet.itertuples())
+               + ". Bu segmentler 'kenar_etkisi' alanıyla işaretlidir; Strahler sırası ve katkı alanı alt sınırdır.",
+               **{f"kenar_km_{r.senaryo}": r.kenar_etkili_uzunluk_km for r in ozet.itertuples()})
     sira_df = pd.DataFrame(sira_satir)
     # çatallanma oranları
     rb = []

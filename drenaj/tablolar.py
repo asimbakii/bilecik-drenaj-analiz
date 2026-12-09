@@ -58,10 +58,52 @@ def _tablolar(bag: Baglam) -> dict:
     if kirma is not None and len(kirma):
         T["dem_kirma_yollari"] = kirma.drop(columns="geometry").round(3)
     T["altyapi_geometri_denetimi"] = bag.veri["altyapi_kk"]
+    # --- v2: varsayım kaydı, doğrulama testleri, eşik temeli, maruziyet, boru envanteri
+    from . import varsayimlar as V
+
+    T["varsayim_kaydi"] = V.tablo(bag)
+    ct = bag.veri.get("crs_testi") or {}
+    if ct.get("hipotezler") is not None:
+        T["crs_hipotez_testi"] = ct["hipotezler"].round(4)
+        T["crs_artik_kayma_izgarasi"] = ct["kayma"].round(4)
+    if ct.get("plan"):
+        T["plan_siniri_ozdesligi"] = pd.DataFrame([ct["plan"]])
+    if bag.veri.get("dusey_datum"):
+        T["dusey_datum_testi"] = bag.veri["dusey_datum"]["tablo"].round(3)
+    if bag.veri.get("jeoit_duyarlilik"):
+        T["jeoit_duyarliligi"] = bag.veri["jeoit_duyarlilik"]["tablo"].round(5)
+    if bag.veri.get("kirma_duyarlilik") is not None:
+        T["kirma_derinligi_duyarliligi"] = bag.veri["kirma_duyarlilik"].round(4)
+    if bag.veri.get("egim_alan"):
+        T["egim_alan_kutulari"] = bag.veri["egim_alan"]["tablo"].round(5)
+        T["egim_alan_ozet"] = bag.veri["egim_alan"]["ozet"].round(4)
+    if kar and kar.get("esik_duyarliligi") is not None:
+        T["kararlilik_esik_duyarliligi"] = kar["esik_duyarliligi"].round(2)
+    if bag.veri.get("bina_sonuc") is not None:
+        T["bina_oge_bazinda"] = bag.veri["bina_sonuc"].drop(columns="geometry").round(3)
+    if bag.veri.get("tesis_ozet") is not None:
+        T["kritik_tesis_ozet"] = bag.veri["tesis_ozet"].round(2)
+        T["kritik_tesis_oge_bazinda"] = bag.veri["tesis_sonuc"].drop(columns="geometry").round(2)
+    if bag.veri.get("yol_kesisim") is not None:
+        g = bag.veri["yol_kesisim"]
+        k = g.drop(columns="geometry").copy()
+        k["x"], k["y"] = g.geometry.x.round(2), g.geometry.y.round(2)
+        T["yol_akim_kesisimleri"] = k.round(3)
+        T["yol_akim_kesisim_ozet"] = bag.veri["yol_kesisim_ozet"].round(2)
+    if bag.veri.get("kentsel_gerceklik") is not None:
+        T["kentsel_gerceklik"] = bag.veri["kentsel_gerceklik"].round(3)
+    if bag.veri.get("boru_sonuc") is not None:
+        T["boru_envanteri_analiz"] = bag.veri["boru_sonuc"].drop(columns="geometry").round(3)
+        bo = bag.veri["boru_ozet"]
+        if bo.get("cap") is not None:
+            T["boru_cap_ozet"] = bo["cap"].round(3)
+        T["boru_kontrol"] = pd.DataFrame([{"olcum": k_, "deger": v} for k_, v in
+                                          {**bo["kontrol"], **bo["iliski"], "boru_cad_eslesme_yuzde": bo["boru_cad_yuzde"],
+                                           "cad_karsilanma_yuzde": bo["cad_karsilanma_yuzde"]}.items()])
     T["kalite_kontrol"] = pd.DataFrame(bag.kalite).astype({"deger": str})
     p = bag.parametreler
     T["parametreler"] = pd.DataFrame([{"parametre": k, "deger": str(v)} for k, v in vars(p).items()] +
-                                     [{"parametre": "CAD_CRS (geçici varsayım)", "deger": Y.CAD_CRS},
+                                     [{"parametre": "CAD_CRS (V01 testiyle seçilen)", "deger": bag.veri.get("cad_crs", Y.CAD_CRS)},
                                       {"parametre": "ANALIZ_CRS", "deger": Y.ANALIZ_CRS}])
     T["adim_durumlari"] = pd.DataFrame([{"adim": a.ad, "durum": a.durum, "aciklama": a.aciklama,
                                          "sure_s": round(a.sure_s, 2)} for a in bag.adimlar])

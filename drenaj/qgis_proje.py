@@ -45,7 +45,21 @@ def geopackage_yaz(bag: Baglam) -> Path:
     if kir is not None and len(kir):
         katmanlar["dem_kirma_yollari"] = kir
     if bag.veri.get("bina_sonuc") is not None:
-        katmanlar["bina_karsilastirma"] = bag.veri["bina_sonuc"]
+        katmanlar["bina_maruziyet"] = bag.veri["bina_sonuc"]
+    if bag.veri.get("tesis_sonuc") is not None:
+        katmanlar["kritik_tesisler"] = bag.veri["tesis_sonuc"]
+    if bag.veri.get("yol_kesisim") is not None:
+        katmanlar["yol_akim_kesisimleri"] = bag.veri["yol_kesisim"]
+    if bag.veri.get("boru_sonuc") is not None:
+        katmanlar["boru_envanteri"] = bag.veri["boru_sonuc"]
+    osm = bag.veri.get("osm") or {}
+    if osm.get("yol") is not None:
+        y = osm["yol"]
+        katmanlar["osm_arac_yollari"] = y[y["arac_yolu"]][[c for c in ("id", "name", "highway", "bridge", "geometry") if c in y]].clip(
+            bag.veri["calisma_alani"])
+    ncz = bag.veri.get("ncz") or {}
+    if ncz.get("kurum") is not None:
+        katmanlar["netcad_resmi_kurum"] = ncz["kurum"]
     for ad, g in katmanlar.items():
         g = g.copy()
         for c in g.columns:
@@ -109,8 +123,8 @@ def proje_olustur(bag: Baglam) -> Path:
     pr.writeEntryBool("Paths", "/Absolute", False)
     kok = pr.layerTreeRoot()
     gruplar = {}
-    for g in ["Çalışma Alanı", "Altyapı Karşılaştırması", "Senaryo Kararlılığı", "Drenaj Senaryoları (Strahler)",
-              "DEM ve Kalite", "Altlık"]:
+    for g in ["Çalışma Alanı", "Maruziyet ve Doğrulama Verileri", "Altyapı Karşılaştırması", "Senaryo Kararlılığı",
+              "Drenaj Senaryoları (Strahler)", "DEM ve Kalite", "Altlık"]:
         gruplar[g] = kok.addGroup(g)
 
     def vektor(katman, ad, grup, gorunur=True):
@@ -140,6 +154,35 @@ def proje_olustur(bag: Baglam) -> Path:
     l.setRenderer(QgsSingleSymbolRenderer(QgsFillSymbol.createSimple({"color": "0,0,0,0", "outline_color": "#6a4ce2", "outline_width": "0.4", "outline_style": "dash"})))
     l = vektor("analiz_alani_siniri", "Hidrolojik analiz alanı", "Çalışma Alanı", False)
     l.setRenderer(QgsSingleSymbolRenderer(QgsFillSymbol.createSimple({"color": "0,0,0,0", "outline_color": "#444444", "outline_width": "0.4"})))
+    # maruziyet ve doğrulama
+    mg = "Maruziyet ve Doğrulama Verileri"
+    kats = bag.veri.get("gpkg_katmanlari", [])
+    if "yol_akim_kesisimleri" in kats:
+        l = vektor("yol_akim_kesisimleri", "Yol × akım yolu kesişimleri", mg, False)
+        l.setSubsetString("\"senaryo\" = '" + list(bag.veri["senaryolar"])[min(1, len(bag.veri["senaryolar"]) - 1)] + "'")
+        l.setRenderer(QgsSingleSymbolRenderer(QgsMarkerSymbol.createSimple({"name": "circle", "color": "#f47230", "size": "1.8",
+                                                                             "outline_color": "white", "outline_width": "0.1"})))
+    if "kritik_tesisler" in kats:
+        l = vektor("kritik_tesisler", "Kritik tesisler (OSM + Netcad)", mg)
+        _kategorik(l, "kategori", {"egitim": "#6a4ce2", "saglik": "#00b894", "resmi_kurum": "#191919", "eczane": "#9dc8f7"}, "nokta", 2.4)
+    if "boru_envanteri" in kats:
+        l = vektor("boru_envanteri", "Yağmur suyu boru envanteri (çap)", mg, False)
+        l.setRenderer(QgsSingleSymbolRenderer(QgsLineSymbol.createSimple({"color": "#0e3d7e", "width": "0.9"})))
+    if "osm_arac_yollari" in kats:
+        l = vektor("osm_arac_yollari", "OSM araç yolları", mg, False)
+        l.setRenderer(QgsSingleSymbolRenderer(QgsLineSymbol.createSimple({"color": "#8c8c8c", "width": "0.3"})))
+    if "netcad_resmi_kurum" in kats:
+        l = vektor("netcad_resmi_kurum", "Resmi kurum alanları (Netcad)", mg, False)
+        l.setRenderer(QgsSingleSymbolRenderer(QgsFillSymbol.createSimple({"color": "0,0,0,0", "outline_color": "#191919", "outline_width": "0.4"})))
+    if "bina_maruziyet" in kats:
+        ad2 = list(bag.veri["senaryolar"])[min(1, len(bag.veri["senaryolar"]) - 1)]
+        l = vektor("bina_maruziyet", f"Binalar - akım yoluna mesafe ({ad2})", mg)
+        from qgis.core import QgsGraduatedSymbolRenderer, QgsRendererRange
+
+        aralik = []
+        for a_, b_, renk, et in [(0, 15, "#f47230", "≤15 m"), (15, 30, "#f2a600", "15–30 m"), (30, 1e6, "#d9d9d9", ">30 m")]:
+            aralik.append(QgsRendererRange(a_, b_, QgsFillSymbol.createSimple({"color": renk, "outline_style": "no"}), et))
+        l.setRenderer(QgsGraduatedSymbolRenderer(f"mesafe_m_{ad2}", aralik))
     # altyapı
     alt_grup = "Altyapı Karşılaştırması"
     if "kesisim_noktalari" in bag.veri.get("gpkg_katmanlari", []):
@@ -262,7 +305,8 @@ def _yerlesim(bag: Baglam, pr) -> None:
     yer.addLayoutItem(kuzey)
     notu = QgsLayoutItemLabel(yer)
     notu.setText("Projeksiyon: WGS 84 / UTM 35N (EPSG:32635). DEM 30 m, hibrit kırma+doldurma koşullandırma; "
-                 "CAD CRS: TUREF/TM30 GEÇİCİ varsayım. Bilecik Drenaj Analiz Motoru – otomatik üretim.")
+                 "CAD CRS: TUREF/TM30 (V01 hipotez testiyle doğrulandı). Bina: Netcad; yollar: © OpenStreetMap katkıcıları. "
+                 "Bilecik Drenaj Analiz Motoru v2 – otomatik üretim.")
     notu.setFont(QFont("Arial", 8))
     notu.attemptMove(QgsLayoutPoint(8, 292, QgsUnitTypes.LayoutMillimeters))
     notu.attemptResize(QgsLayoutSize(400, 5, QgsUnitTypes.LayoutMillimeters))

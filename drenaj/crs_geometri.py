@@ -3,8 +3,9 @@
 * Analizde kullanılan tüm girdiler ``ciktilar/_calisma/girdi_kopyalari`` altına
   kopyalanır, SHA-256 ile kopya doğruluğu denetlenir; sonraki tüm aşamalar
   yalnızca bu kopyaları okur.
-* CAD verisi EPSG:5254 (TUREF/TM30) GEÇİCİ varsayımıyla okunur ve DEM'in
-  CRS'ine (EPSG:32635) dönüştürülür. Raster yeniden örneklenmez.
+* CAD verisi, V01 hipotez testiyle (dogrulama.plan_ve_crs_testi) belirlenen CRS ile
+  (beklenen: EPSG:5254 TUREF/TM30) okunur ve DEM'in CRS'ine (EPSG:32635) dönüştürülür.
+  Raster yeniden örneklenmez.
 * Geometri denetimi: boş, geçersiz, sıfır uzunluk, Z bileşeni, aykırı konum,
   yinelenen öğe.
 """
@@ -61,15 +62,19 @@ def calisma_kopyalari(bag: Baglam) -> dict:
 def crs_denetimi(bag: Baglam) -> dict:
     import pyproj
 
+    from . import varsayimlar as V
+
     sonuc = {}
-    tr = pyproj.Transformer.from_crs(Y.CAD_CRS, Y.ANALIZ_CRS, always_xy=True)
+    cad_crs = bag.veri.get("cad_crs", Y.CAD_CRS)
+    tr = pyproj.Transformer.from_crs(cad_crs, Y.ANALIZ_CRS, always_xy=True)
     sonuc["donusum"] = tr.description
     sonuc["donusum_dogrulugu_m"] = tr.accuracy
     sonuc["donusum_pipeline"] = tr.definition
-    bag.kk("CAD → analiz CRS dönüşümü", "BİLGİ", f"{Y.CAD_CRS} → {Y.ANALIZ_CRS}",
-           f"{tr.description}; doğruluk {tr.accuracy} m (TUREF≈ITRF96≈WGS84, datum kayması ihmal)", "CRS")
-    bag.kk("CAD CRS varsayımı", "UYARI", Y.CAD_CRS,
-           "DWG'lerde CRS kaydı yok; TUREF/TM30 GEÇİCİ çalışma varsayımı (OSM yollarına medyan 1,4-4,7 m)", "CRS")
+    bag.kk("CAD → analiz CRS dönüşümü", "BİLGİ", f"{cad_crs} → {Y.ANALIZ_CRS}",
+           f"{tr.description}; beyan edilen doğruluk {tr.accuracy} m (dönem farkı için bkz. V02)", "CRS")
+    v01 = bag.veri.get("varsayimlar", {}).get("V01")
+    bag.kk("CAD CRS (V01 hipotez testi)", "GEÇTİ" if v01 is not None and v01.durum == V.DOGRULANDI else "UYARI",
+           cad_crs, v01.durum if v01 is not None else "sınanmadı", "CRS")
     # Gidiş-dönüş testi
     x, y = 498000.0, 4445000.0
     X, Yy = tr.transform(x, y)
@@ -83,7 +88,7 @@ def crs_denetimi(bag: Baglam) -> dict:
     sonuc["utm_alan_olcegi"] = float(f.areal_scale)
     bag.kk("UTM35N nokta ölçek çarpanı (Bilecik)", "BİLGİ", round(sonuc["utm_olcek_k"], 6),
            "grid uzunlukları k ile, alanlar k² ile düzeltilir", "CRS")
-    ftm = pyproj.Proj(Y.CAD_CRS).get_factors(*pyproj.Transformer.from_crs(Y.CAD_CRS, 4326, always_xy=True).transform(x, y))
+    ftm = pyproj.Proj(cad_crs).get_factors(*pyproj.Transformer.from_crs(cad_crs, 4326, always_xy=True).transform(x, y))
     sonuc["tm30_olcek_k"] = float(ftm.meridional_scale)
     bag.veri["crs"] = sonuc
     return sonuc
@@ -101,15 +106,14 @@ def calisma_alani(bag: Baglam):
     yol = bag.veri["kopyalar"][Y.CALISMA_ALANI["dosya"]]
     g = gpd.read_file(yol, layer=Y.CALISMA_ALANI["katman"])
     g = g.set_geometry(_iki_boyut(g.geometry.values))
-    if g.crs is None:
-        g = g.set_crs(Y.CAD_CRS)
+    g = g.set_crs(bag.veri.get("cad_crs", Y.CAD_CRS), allow_override=True)
     gecersiz = int((~g.is_valid).sum())
     g["geometry"] = g.geometry.make_valid()
     g["alan_km2"] = g.area / 1e6
     secilen = g.loc[[g["alan_km2"].idxmax()]].copy()
     bag.kk("Çalışma alanı (SNR plan sınırı)", "BİLGİ", f"{secilen['alan_km2'].iloc[0]:.3f} km² (TM30)",
            f"{len(g)} poligondan en büyüğü seçildi; {gecersiz} geçersiz geometri onarıldı. "
-           "SNR_PLAN sınıfı 'Belirsiz' (plan sınırı benzeri)", "Veri")
+           "Plan onama sınırı olduğu V06 testiyle sınanır", "Veri")
     alan = secilen.to_crs(Y.ANALIZ_CRS)[["geometry"]].reset_index(drop=True)
     alan["ad"] = "SNR plan sınırı (çalışma alanı)"
     alan["alan_km2"] = alan.area / 1e6
@@ -125,14 +129,14 @@ def altyapi_yukle(bag: Baglam):
 
     P = bag.parametreler
     alan = bag.veri["calisma_alani"]
-    alan_tm = alan.to_crs(Y.CAD_CRS).geometry.iloc[0]
+    cad_crs = bag.veri.get("cad_crs", Y.CAD_CRS)
+    alan_tm = alan.to_crs(cad_crs).geometry.iloc[0]
     kayitlar = []
     kk_satirlari = []
     for t in Y.ALTYAPI:
         yol = bag.veri["kopyalar"][t.dosya]
         g = gpd.read_file(yol, layer=t.katman)
-        if g.crs is None:
-            g = g.set_crs(Y.CAD_CRS)
+        g = g.set_crs(cad_crs, allow_override=True)
         g = g[g["Layer"].isin(t.cad_katmanlari)].copy()
         satir = {"sinif": t.sinif, "hat": t.hat, "kaynak_katman": t.katman, "ham": len(g)}
         if g.empty:
@@ -194,7 +198,7 @@ def altyapi_yukle(bag: Baglam):
         g["siniflama_guveni"] = t.guven
         kayitlar.append(g[["sinif", "sinif_adi", "hat", "hat_adi", "cad_katmani", "cad_handle", "kaynak",
                            "siniflama_guveni", "geometry"]])
-    tum = gpd.GeoDataFrame(pd.concat(kayitlar, ignore_index=True), crs=Y.CAD_CRS).to_crs(Y.ANALIZ_CRS)
+    tum = gpd.GeoDataFrame(pd.concat(kayitlar, ignore_index=True), crs=cad_crs).to_crs(Y.ANALIZ_CRS)
     tum["oge_id"] = [f"{s[:3].upper()}-{h}-{i:04d}" for i, (s, h) in enumerate(zip(tum["sinif"], tum["hat"]))]
     kk = pd.DataFrame(kk_satirlari)
     bag.veri["altyapi"] = tum
@@ -204,6 +208,10 @@ def altyapi_yukle(bag: Baglam):
            dict(toplam.astype(int)), "boş/geçersiz/sıfır uzunluk/aykırı/yinelenen öğeler", "Geometri")
     for s, grp in tum.groupby("sinif"):
         LOG.info("  %-18s %4d öğe", Y.SINIF_ADLARI[s], len(grp))
+    from . import varsayimlar as V
+
+    V.guncelle(bag, "V18", V.SECIM, f"Çalışma alanına {P.aykiri_mesafe_m/1000:g} km'den uzak {int(toplam['aykiri'])} CAD öğesi "
+               f"dışlandı ({int(toplam['ham'])} ham öğeden).", dislanan=int(toplam["aykiri"]), ham=int(toplam["ham"]))
     return tum
 
 
@@ -228,6 +236,11 @@ def kapsama_alani(bag: Baglam):
     oran = kapsama["alan_km2"].iloc[0] / (alan.area / 1e6)
     bag.kk("Altyapı kapsama alanı", "BİLGİ", f"{kapsama['alan_km2'].iloc[0]:.3f} km² (çalışma alanının %{oran*100:.1f}'i)",
            f"çalışma alanı dışında kalan {disarida/1e6:.3f} km²", "Kapsam")
+    from . import varsayimlar as V
+
+    V.guncelle(bag, "V14", V.SECIM, f"Kapsama alanı {kapsama['alan_km2'].iloc[0]:.3f} km² (çalışma alanının %{oran*100:.1f}'i; "
+               f"{len(kg)} hat, {P.kapsama_tamponu_m:g} m tampon). Bu alanın dışındaki akım yolları altyapı açısından sınıflanmaz.",
+               kapsama_km2=float(kapsama["alan_km2"].iloc[0]), oran_yuzde=float(100 * oran))
     bag.veri["kapsama"] = kapsama
     bag.veri["kapsama_hat"] = kg
     return kapsama

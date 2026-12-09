@@ -5,10 +5,13 @@ filtrelerinin birebir karşılığıdır; yalnızca CAD katman adlarına dayanı
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-PROJE_KOKU = Path(__file__).resolve().parents[1]
+KOD_KOKU = Path(__file__).resolve().parents[1]
+# Veri ve çıktı kökü: --proje-koku seçeneği veya DRENAJ_PROJE_KOKU ortam değişkeni; yoksa kod kökü.
+PROJE_KOKU = Path(os.environ.get("DRENAJ_PROJE_KOKU") or KOD_KOKU).resolve()
 VERI = PROJE_KOKU / "veriler"
 CIKTI = PROJE_KOKU / "ciktilar"
 
@@ -32,13 +35,42 @@ EKIP_SENARYOLARI = ["senaryo_1", "senaryo_2", "senaryo_3"]
 EKIP_EGIM = "egim"
 CAD_KLASORU = VERI / "CAD_calisma_TUREF_TM30"
 CAD_ORIJINAL_KLASORU = VERI / "CAD"
-BINA_KLASORU = VERI / "bina"          # bina verisi geldiğinde buraya konur (gpkg/shp)
+BINA_KLASORU = VERI / "bina"          # bina taban alanları: Netcad .NCZ (belediye) veya gpkg/shp
+BORU_KLASORU = VERI / "borular"       # öznitelikli yağmur suyu boru envanteri (shp veya zip içinde shp)
+OSM_KLASORU = VERI / "osm"            # HOT OSM export zip'leri (yol, eğitim, sağlık)
+JEOIT_KLASORU = VERI / "jeoit"        # EGM2008 jeoit ızgarası (PROJ CDN: us_nga_egm08_25.tif)
 MEVCUT_QGIS_PROJESI = PROJE_KOKU / "Bilecik_Drenaj.qgz"
 
-CAD_CRS = "EPSG:5254"     # TUREF / TM30 - GEÇİCİ çalışma varsayımı
+OSM_DOSYALARI = {"yol": "hotosm_tur_roads_osm_shp.zip",
+                 "egitim": "hotosm_tur_education_facilities_osm_shp.zip",
+                 "saglik": "hotosm_tur_health_facilities_osm_shp.zip"}
+JEOIT_DOSYASI = "us_nga_egm08_25.tif"
+# Boru envanteri alan eşlemesi: iç ad -> kaynak alan adı (çap mm, boy m, eğim %, akar kotları m ortometrik)
+BORU_ALANLARI = {"cap_mm": "Boru_Capi", "boy_m": "Boru_Boyu", "egim_yuzde": "Egim",
+                 "giris_kot_m": "Giris_Kot", "cikis_kot_m": "Cikis_Kot"}
+
+# CAD çizimlerinin CRS'i: aday hipotezler. Seçim, V01 hipotez testiyle (dogrulama.cad_crs_testi)
+# her çalıştırmada yapılır; CAD_CRS beklenen (sıfır) hipotezdir.
+CAD_CRS = "EPSG:5254"                      # TUREF / TM30
+CAD_CRS_ADAYLARI = ("EPSG:5254", "EPSG:2320")   # TUREF/TM30, ED50/TM30
 ANALIZ_CRS = "EPSG:32635"  # WGS 84 / UTM 35N (DEM'in yerel CRS'i; raster yeniden örneklenmez)
 
 CALISMA_ALANI = {"dosya": "SNR_PLAN.gpkg", "katman": "poligon", "secim": "en_buyuk"}
+
+# Netcad bina dosyası katmanları
+NCZ_KATMANLARI = {"bina": ("Z_YAPI_PL",), "resmi_kurum": ("RESMI_KURUM",), "plan_siniri": ("SNR_PLANONAMA",),
+                  "etiket": ("YAZI", "RESMI_KURUM")}
+
+# OSM sınıfları
+ARAC_YOLU_SINIFLARI = ("motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential",
+                       "living_street", "service", "motorway_link", "trunk_link", "primary_link", "secondary_link",
+                       "tertiary_link", "road")
+TESIS_SINIFLARI = {
+    # kategori: (veri kümesi, amenity değerleri, healthcare değerleri, building değerleri)
+    "egitim": ("egitim", ("school", "kindergarten", "university", "college"), (), ("school", "university", "kindergarten", "college")),
+    "saglik": ("saglik", ("hospital", "clinic", "doctors", "dentist"), ("hospital", "clinic", "centre", "doctor", "dentist"), ("hospital",)),
+    "eczane": ("saglik", ("pharmacy",), ("pharmacy",), ()),
+}
 
 
 @dataclass
@@ -50,12 +82,36 @@ class Parametreler:
     min_egim_derece: float = 0.01           # Wang & Liu minimum eğim
     kirma_min_derinlik_m: float = 5.0       # bu derinlikten büyük çöküntüler kırılır (Lindsay 2016)
     kirma_max_yol_hucre: int = 2000         # kırma yolu üst sınırı (hücre)
+    kirma_duyarlilik_m: tuple = (2.5, 10.0)  # V08 duyarlılık analizi için alternatif kırma derinlikleri
     yakinlik_esikleri_m: tuple = (15.0, 30.0, 60.0, 100.0)
     kararlilik_esigi_m: float = 30.0        # 1 hücre: senaryo kararlılık sınıflaması
     kapsama_tamponu_m: float = 100.0        # altyapı kapsama alanı (karşılaştırma alanı)
     nokta_tekil_tolerans_m: float = 0.5
     aykiri_mesafe_m: float = 5000.0         # çalışma alanına bu mesafeden uzak CAD öğesi = aykırı
     harita_dpi: int = 300
+    # --- V01 CRS hipotez testi (ön kayıtlı ölçütler)
+    crs_ornek_araligi_m: float = 5.0        # yağmur suyu hatları bu aralıkla örneklenir
+    crs_bina_ici_maks_yuzde: float = 2.0    # kabul: örnek noktaların bina içinde kalma oranı
+    crs_osm_medyan_maks_m: float = 5.0      # kabul: OSM araç yollarına medyan mesafe
+    crs_plan_cakisma_maks_m: float = 0.01   # SNR_PLAN ↔ Netcad plan onama sınırı köşe sapması
+    crs_kaydirma_arama_m: int = 30          # artık kayma ızgara araması (±m)
+    # --- V03 düşey datum testi
+    boru_gomulme_makul_m: tuple = (0.5, 10.0)   # yağmur suyu borusu akar kotu derinliği makul aralığı
+    # --- V04/V05/V08 kabul ölçütleri
+    jeoit_d8_uyum_min: float = 0.99
+    jeoit_jaccard_min: float = 0.98
+    dem_kaynak_p99_maks_m: float = 0.5
+    kirma_jaccard_min: float = 0.90
+    # --- V07 eğim-alan analizi
+    sa_kutu_log10: float = 0.1              # log10(A) kutu genişliği
+    sa_min_hucre_kutu: int = 30             # kutu başına en az hücre
+    sa_bootstrap: int = 200                 # kırılma noktası güven aralığı için yeniden örnekleme
+    # --- V10/V11
+    boru_cad_esleme_m: float = 1.0
+    menfez_yol_esigi_m: float = 10.0
+    # --- maruziyet
+    tesis_etiket_esleme_m: float = 50.0     # Netcad yazı etiketi → resmi kurum poligonu
+    yol_tamponu_m: float = 15.0             # kentsel gerçekçilik: yol koridoru genişliği (yarı)
 
 
 @dataclass
@@ -120,14 +176,15 @@ ALTYAPI: list[AltyapiTanimi] = [
 CIZGI_SINIFLARI = ("yagmursuyu_hatti", "kanalizasyon", "menfez_olasi")
 NOKTA_SINIFLARI = ("rogar", "izgara")
 
-# Veri bekleyen girdiler (ekipten beklenenler)
+# Veri bekleyen girdiler (ekipten beklenenler). Bina ve CRS teyidi v2.0'da karşılandı
+# (Netcad bina dosyası + CRS hipotez testi); ekip senaryolarının durumu çalışma anında yeniden denetlenir.
 BEKLENEN_VERILER = [
-    ("Bina", "Bina taban alanları (Bilecik-imar / Alım XREF'leri)", "veriler/bina/*.gpkg|*.shp"),
     ("Altyapılar XREF", "GüneyHat-1/2/3 ve KuzeyHat-3 'Altyapılar' çizimleri (mevcut kanalizasyon, su vb.)", "veriler/CAD/"),
     ("Kuzey Hat-1 ve 2", "Kuzey hatlarının proje çizimleri", "veriler/CAD/"),
-    ("Üç farklı ekip senaryosu", "senaryo_1-3 bayt bayt aynı; farklı dosyalar bekleniyor", "veriler/raster_kaynak/Egim_ve_Drenaj_Yollari/"),
+    ("Farklı ekip senaryoları", "senaryo_1-3 içerik olarak farklı dosyalar ve sınıf değerlerinin anlamı", "veriler/raster_kaynak/Egim_ve_Drenaj_Yollari/"),
     ("12,5 m DEM", "Ekibin bahsettiği 12,5 m DEM", "veriler/"),
-    ("CRS teyidi", "DWG'lerin gerçek koordinat sistemi (TUREF/TM30 varsayım)", "-"),
+    ("DEM ürün meta verisi", "Kaynak ürün adı, sürümü ve edinme tarihi (düşey datum ampirik olarak belirlendi)", "-"),
+    ("Kat adedi", "Netcad 'Z_KAT_ADEDI' yazıları boş; bina kat adedi/kullanım bilgisi", "veriler/bina/"),
 ]
 
 

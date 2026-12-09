@@ -63,6 +63,21 @@ def calistir(bag: Baglam) -> dict:
         medyan_cv=("mesafe_cv", "median")).reset_index()
     sonuc["mesafe_duyarliligi"] = mes
 
+    # V13: kararlılık eşiğine duyarlılık (15 / 30 / 60 m)
+    from . import varsayimlar as V
+
+    es_satir = []
+    for esik in sorted(set(P.yakinlik_esikleri_m[:3]) | {P.kararlilik_esigi_m}):
+        y_ = np.column_stack([alt[f"mesafe_m_{a}"].values <= esik for a in adlar]).sum(axis=1)
+        es_satir.append({"esik_m": esik, "kararli_yakin_yuzde": float(100 * (y_ == len(adlar)).mean()),
+                         "esige_duyarli_yuzde": float(100 * ((y_ > 0) & (y_ < len(adlar))).mean()),
+                         "kararli_uzak_yuzde": float(100 * (y_ == 0).mean())})
+    sonuc["esik_duyarliligi"] = pd.DataFrame(es_satir)
+    V.guncelle(bag, "V13", V.SECIM, "Kararlılık sınıfı payları (kararlı yakın / eşiğe duyarlı / kararlı uzak, tüm öğeler): "
+               + "; ".join(f"{r.esik_m:g} m: %{r.kararli_yakin_yuzde:.0f}/%{r.esige_duyarli_yuzde:.0f}/%{r.kararli_uzak_yuzde:.0f}"
+                           for r in sonuc["esik_duyarliligi"].itertuples()) + ".",
+               **{f"kararli_yakin_{int(r.esik_m)}m": r.kararli_yakin_yuzde for r in sonuc["esik_duyarliligi"].itertuples()})
+
     # ağ metriklerinin eşiğe duyarlılığı (log-log eğim: L ∝ A_esik^b)
     oz = bag.veri["senaryo_ozet"]
     b_ = np.polyfit(np.log(oz["esik_ha"]), np.log(oz["toplam_uzunluk_km"]), 1)[0]
@@ -202,6 +217,14 @@ def _ekip_karsilastirma(bag: Baglam):
                f"model ağının %{r['model_aginin_30m_ici_yuzde']:.1f}'i ekibe ≤30 m; ρ={r['sinif_sira_spearman_rho']}", "Kararlılık")
     siniflar = sorted(set(sinif.tolist()))
     ardisik = siniflar == list(range(1, max(siniflar) + 1))
+    from . import varsayimlar as V
+
+    benzersiz = bag.veri.get("envanter", {}).get("ekip_senaryo_benzersiz_sayisi", len(Y.EKIP_SENARYOLARI))
+    V.guncelle(bag, "V12", V.REDDEDILDI if benzersiz < len(Y.EKIP_SENARYOLARI) else (V.DOGRULANDI if ardisik else V.KISMEN),
+               f"{len(Y.EKIP_SENARYOLARI)} ekip senaryosu dosyasının SHA-256 ile {benzersiz}'i benzersiz içerikte; sınıf değerleri "
+               f"{siniflar} ({'ardışık' if ardisik else 'ardışık değil — Strahler sırası olduğu doğrulanamıyor'}). "
+               f"Karşılaştırma yalnızca konumsal örtüşme olarak raporlanır; sınıf–sıra korelasyonu betimleyicidir.",
+               benzersiz=benzersiz, sinif_sayisi=len(siniflar), ardisik=ardisik)
     bag.kk("Ekip senaryosu sınıf yapısı", "BİLGİ" if ardisik else "UYARI", siniflar,
            "ardışık değil: Strahler sırası olduğu doğrulanamıyor, sınıf anlamı ekipten teyit edilmeli" if not ardisik else "", "Veri")
     return {"ozet": df, "capraz": pd.concat(capraz, ignore_index=True) if capraz else None,

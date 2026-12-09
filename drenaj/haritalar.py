@@ -14,8 +14,8 @@ KARARLILIK_RENK = {"yakın": "#257de0", "duyarlı": "#f2a600", "uzak": "#6a4ce2"
 KARSILANMA_RENK = {"≤30 m: altyapıya yakın": "#00b894", "30-100 m: kısmen": "#f2a600", ">100 m: altyapıdan uzak": "#ee7fac"}
 METIN = "#191919"
 IKINCIL = "#666666"
-KAYNAK_NOTU = ("Veri: DEM 30 m (EPSG:32635), CAD çizimleri (TUREF/TM30 geçici CRS varsayımı). "
-               "Projeksiyon: WGS 84 / UTM 35N. Bilecik Drenaj Analiz Motoru")
+KAYNAK_NOTU = ("Veri: DEM 30 m (EPSG:32635), CAD çizimleri (TUREF/TM30, V01 testiyle doğrulandı), Netcad bina, "
+               "© OpenStreetMap katkıcıları (ODbL). Projeksiyon: WGS 84 / UTM 35N. Bilecik Drenaj Analiz Motoru v2")
 
 
 def _mpl():
@@ -92,7 +92,7 @@ def _cerceve(ax, kapsam, baslik, alt_baslik=None):
     baslik = "\n".join(textwrap.wrap(baslik, 60))
     if alt_baslik:
         alt_baslik = "\n".join(textwrap.wrap(alt_baslik, 95))
-    ax.set_title(baslik, fontsize=11, color=METIN, loc="left", fontweight="bold", pad=(14 + 9 * alt_baslik.count("\n")) if alt_baslik else 6)
+    ax.set_title(baslik, fontsize=11, color=METIN, loc="left", fontweight="bold", pad=(8 + 11 * (alt_baslik.count("\n") + 1)) if alt_baslik else 6)
     if alt_baslik:
         ax.text(0, 1.01, alt_baslik, transform=ax.transAxes, fontsize=7.5, color=IKINCIL, va="bottom")
     _olcek_cubugu(ax, kapsam)
@@ -239,7 +239,7 @@ def haritalar(bag: Baglam) -> list:
     kapsama.boundary.plot(ax=ax, color="#6a4ce2", lw=0.8, ls="--", zorder=6)
     ax.legend(**_LEJ, handles=tut)
     _cerceve(ax, kb, f"Şekil 6. Akım yolları ({sen[orta]['esik_ha']:g} ha) ile CAD altyapısının karşılaştırılması",
-             "CAD CRS'i TUREF/TM30 geçici varsayımdır; konumsal belirsizlik ±5 m (CRS) + ±15-30 m (30 m DEM)")
+             "CAD CRS'i TUREF/TM30 (V01 hipotez testiyle doğrulandı, artık kayma ≤ 3 m); 30 m DEM kaynaklı ±15-30 m belirsizlik")
     yollar += _kaydet(fig, "06_altyapi_akim_yolu_karsilastirmasi", bag)
 
     # 7) kararlılık
@@ -331,7 +331,98 @@ def haritalar(bag: Baglam) -> list:
         _cerceve(ax, bb, "Şekil 10. DEM yapaylığı: Karasu boğazındaki yapay set ve kırma çözümü",
                  "Radar gölgesi kaynaklı yüksek değerler vadiyi kapatıyor; yalnız doldurma vadi tabanında yapay göl üretir")
         yollar += _kaydet(fig, "10_dem_yapayligi_ve_kirma", bag)
+    yollar += _ek_haritalar(bag, plt, ak)
     LOG.info("Haritalar: %d dosya", len(yollar))
+    return yollar
+
+
+def _ek_haritalar(bag, plt, ak) -> list:
+    """v2 haritaları: bina/tesis maruziyeti, yol × akım yolu kesişimleri, boru envanteri."""
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
+
+    yollar = []
+    sen = bag.veri["senaryolar"]
+    adlar = list(sen)
+    orta = adlar[1] if len(adlar) > 1 else adlar[0]
+    alan = bag.veri["calisma_alani"]
+    b = bag.veri.get("bina_sonuc")
+    if b is not None and len(b):
+        fig, ax = plt.subplots(figsize=(8.5, 10))
+        a, ext = _golge(bag, ak)
+        ax.imshow(a, cmap="gray", extent=ext, vmin=0, vmax=255, alpha=0.45, zorder=1)
+        m = b[f"mesafe_m_{orta}"]
+        sinif = [("akım yolu bina ile kesişiyor", b[f"akim_kesiyor_{orta}"], "#d0021b"),
+                 ("≤15 m", (m <= 15) & ~b[f"akim_kesiyor_{orta}"], "#f47230"),
+                 ("15–30 m", (m > 15) & (m <= 30), "#f2a600"), (">30 m", m > 30, "#c8c8c8")]
+        tut = []
+        for et, mask, renk in sinif:
+            g = b[mask]
+            if len(g):
+                g.plot(ax=ax, color=renk, linewidth=0, zorder=4)
+            tut.append(Patch(facecolor=renk, label=f"Bina: {et} (n={int(mask.sum())})"))
+        _strahler_ciz(ax, sen[orta]["gdf"], maks=8, etiket=False, alfa=0.8, zorder=5)
+        tut.append(Line2D([0], [0], color="#257de0", lw=1.2, label=f"Akım yolları {sen[orta]['esik_ha']:g} ha (Strahler)"))
+        t = bag.veri.get("tesis_sonuc")
+        if t is not None and len(t):
+            for kat, (renk, mk) in {"egitim": ("#6a4ce2", "^"), "saglik": ("#00b894", "P"), "resmi_kurum": ("#191919", "s"),
+                                    "eczane": ("#9dc8f7", ".")}.items():
+                g = t[t.kategori == kat]
+                if len(g):
+                    c = g.geometry.representative_point()
+                    ax.scatter(c.x, c.y, s=22, marker=mk, color=renk, edgecolor="white", linewidth=0.4, zorder=9)
+                    tut.append(Line2D([0], [0], color=renk, marker=mk, lw=0, markersize=5,
+                                      label={"egitim": "Eğitim", "saglik": "Sağlık", "resmi_kurum": "Resmi kurum",
+                                             "eczane": "Eczane"}[kat] + f" (n={len(g)})"))
+        alan.boundary.plot(ax=ax, color="#d0021b", lw=1.1, zorder=8)
+        ax.legend(**{**_LEJ, "ncol": 2}, handles=tut)
+        _cerceve(ax, ak, f"Şekil 12. Bina ve kritik tesislerin akım yollarına yakınlığı ({sen[orta]['esik_ha']:g} ha)",
+                 "Bina: belediye Netcad dosyası (Z_YAPI_PL); tesisler: OSM + Netcad resmi kurum. Topoğrafik akım yolu yakınlığı "
+                 "taşkın tehlikesi değildir (V17).")
+        yollar += _kaydet(fig, "12_bina_kritik_tesis_maruziyeti", bag)
+    y = bag.veri.get("yol_kesisim")
+    if y is not None and len(y):
+        fig, ax = plt.subplots(figsize=(8.5, 10))
+        a, ext = _golge(bag, ak)
+        ax.imshow(a, cmap="gray", extent=ext, vmin=0, vmax=255, alpha=0.45, zorder=1)
+        yol = bag.veri["osm"]["yol"]
+        yol[yol.arac_yolu].clip(alan).plot(ax=ax, color="#8c8c8c", lw=0.45, zorder=3)
+        _strahler_ciz(ax, sen[orta]["gdf"], maks=8, etiket=False, alfa=0.5, zorder=4)
+        g = y[y.senaryo == orta]
+        tut = [Line2D([0], [0], color="#8c8c8c", lw=1, label="OSM araç yolu")]
+        for (alt_, ust_), renk in zip([(1, 1), (2, 2), (3, 3), (4, 99)], ["#9dc8f7", "#f2a600", "#f47230", "#d0021b"]):
+            gg = g[(g.strahler >= alt_) & (g.strahler <= ust_)]
+            if len(gg):
+                gg.plot(ax=ax, color=renk, markersize=6 + 4 * alt_, edgecolor="white", linewidth=0.3, zorder=9)
+            tut.append(Line2D([0], [0], color=renk, marker="o", lw=0, markersize=3 + alt_,
+                              label=f"Kesişim, Strahler {alt_ if ust_ == alt_ else f'≥{alt_}'} (n={len(gg)})"))
+        bag.veri["kapsama"].boundary.plot(ax=ax, color="#6a4ce2", lw=0.8, ls="--", zorder=6)
+        tut.append(Line2D([0], [0], color="#6a4ce2", lw=0.8, ls="--", label="Altyapı veri kapsama alanı"))
+        alan.boundary.plot(ax=ax, color="#d0021b", lw=1.1, zorder=8)
+        ax.legend(**{**_LEJ, "ncol": 2}, handles=tut)
+        _cerceve(ax, ak, f"Şekil 13. Akım yolu × araç yolu kesişimleri ({sen[orta]['esik_ha']:g} ha)",
+                 "Potansiyel menfez / yüzey akışı geçiş noktaları; yol verisi © OpenStreetMap katkıcıları")
+        yollar += _kaydet(fig, "13_yol_akim_yolu_kesisimleri", bag)
+    br = bag.veri.get("boru_sonuc")
+    if br is not None and len(br) and "cap_mm" in br:
+        kb = _genislet(br.total_bounds, 0.12)
+        fig, ax = plt.subplots(figsize=(8, 10))
+        a, ext = _golge(bag, kb)
+        ax.imshow(a, cmap="gray", extent=ext, vmin=0, vmax=255, alpha=0.5, zorder=1)
+        _strahler_ciz(ax, sen[orta]["pencere_gdf"].cx[kb[0]:kb[2], kb[1]:kb[3]], maks=8, etiket=False, alfa=0.6, zorder=3)
+        caplar = sorted(br["cap_mm"].unique())
+        tut = []
+        for i, c in enumerate(caplar):
+            renk = MAVI_RAMPA[min(int(i / max(len(caplar) - 1, 1) * (len(MAVI_RAMPA) - 1)), len(MAVI_RAMPA) - 1)]
+            br[br.cap_mm == c].plot(ax=ax, color="#191919", lw=0.8 + 3.0 * i / max(len(caplar) - 1, 1) + 0.8, zorder=6)
+            br[br.cap_mm == c].plot(ax=ax, color=renk, lw=0.8 + 3.0 * i / max(len(caplar) - 1, 1), zorder=7)
+            tut.append(Line2D([0], [0], color=renk, lw=1 + 2.5 * i / max(len(caplar) - 1, 1), label=f"Ø {c:g} mm (n={int((br.cap_mm == c).sum())})"))
+        il = bag.veri["boru_ozet"]["iliski"]
+        ax.legend(**{**_LEJ, "ncol": 4}, handles=tut)
+        _cerceve(ax, kb, "Şekil 14. Yağmur suyu boru envanteri (çap) ve topoğrafik akım yolları",
+                 f"Çap ↔ çıkış noktası katkı alanı Spearman ρ = {il.get('rho_cap_katki', float('nan')):.2f}; "
+                 f"arka planda {sen[orta]['esik_ha']:g} ha akım yolları")
+        yollar += _kaydet(fig, "14_boru_envanteri_cap", bag)
     return yollar
 
 
@@ -422,5 +513,82 @@ def grafikler(bag: Baglam) -> list:
         for s in ("top", "right"):
             ax.spines[s].set_visible(False)
         kaydet(fig, "g4_kararlilik")
+    yollar += _ek_grafikler(bag, plt, kaydet, sade)
     LOG.info("Grafikler: %d dosya", len(yollar))
     return yollar
+
+
+def _ek_grafikler(bag, plt, kaydet, sade) -> list:
+    """v2 grafikleri: eğim-alan, düşey datum testi, CRS hipotez testi."""
+    once = []
+    ea = bag.veri.get("egim_alan")
+    if ea:
+        fig, ax = plt.subplots(figsize=(7, 4.2))
+        A = 10 ** ea["x"] / 1e4
+        ax.fill_between(A, ea["q25_S"], ea["q75_S"], color="#9dc8f7", alpha=0.5, lw=0, label="Çeyrekler arası (IQR)")
+        ax.loglog(A, ea["medyan_S"], "o", color="#1757ac", markersize=3.5, label="Kutu medyanı")
+        x = ea["x"][ea["fit_maskesi"]]
+        md = ea["model"]
+        yfit = (md["a"] + md["b1"] * x + md["b2"] * np.maximum(x - md["xc"], 0)) if ea["kirilma_destekli"] else (md["tek_a"] + md["tek_egim"] * x)
+        ax.loglog(10 ** x / 1e4, 10 ** yfit, color="#191919", lw=1.4,
+                  label=f"Uydurma (θ = {ea['theta']:.2f}; ΔBIC = {ea['dBIC']:.1f})")
+        ax.axvline(ea["A_r_m2"] / 1e4, color="#6a4ce2", lw=1, ls=":", label=f"Dönüm noktası A_r = {ea['A_r_m2']/1e4:.2f} ha")
+        for e_, r in zip(bag.parametreler.esikler_ha, SENARYO_RENK):
+            ax.axvline(e_, color=r, lw=1.2, ls="--")
+            ax.text(e_, ea["q75_S"].max() * 1.15, f"{e_:g} ha", color=r, fontsize=7, ha="center")
+        ax.set_xlabel("Memba katkı alanı A (ha)")
+        ax.set_ylabel("Yerel eğim S (m/m)")
+        ax.set_title("Eğim–alan ilişkisi ve senaryo eşikleri (V07)", loc="left", fontsize=10, color=METIN)
+        ax.legend(frameon=False, fontsize=7)
+        sade(ax)
+        kaydet(fig, "g5_egim_alan")
+        once.append("g5")
+    dd = bag.veri.get("dusey_datum")
+    if dd:
+        fig, ax = plt.subplots(figsize=(7, 3.6))
+        lo, hi = bag.parametreler.boru_gomulme_makul_m
+        ax.axvspan(lo, hi, color="#00b894", alpha=0.12, label=f"Makul gömülme aralığı ({lo:g}–{hi:g} m)")
+        ax.hist(dd["d_elp"], bins=30, color="#257de0", alpha=0.85, label="DEM elipsoidal varsayımı: h − N − akar kot")
+        ax.hist(dd["d_ort"], bins=30, color="#f47230", alpha=0.85, label="DEM ortometrik varsayımı: h − akar kot")
+        ax.set_xlabel("İma edilen boru gömülme derinliği (m)")
+        ax.set_ylabel("Boru uç noktası")
+        ax.set_title(f"Düşey datum testi (V03): {dd['nokta']} boru uç noktası, EGM2008 N = {dd['N_medyan']:.2f} m",
+                     loc="left", fontsize=10, color=METIN)
+        ax.legend(frameon=False, fontsize=7)
+        sade(ax)
+        kaydet(fig, "g6_dusey_datum_testi")
+    ct = bag.veri.get("crs_testi") or {}
+    if ct.get("kayma") is not None:
+        kd = ct["kayma"]
+        fig, axs = plt.subplots(1, 2, figsize=(10, 4.2), gridspec_kw={"width_ratios": [1, 1.25]})
+        h = ct["hipotezler"]
+        ax = axs[0]
+        yx = np.arange(len(h))
+        ax.barh(yx - 0.18, h["bina_ici_yuzde"], height=0.34, color="#d0021b", label="Bina içinde kalan nokta (%)")
+        ax.barh(yx + 0.18, h["osm_medyan_m"], height=0.34, color="#257de0", label="OSM araç yoluna medyan (m)")
+        ax.set_yticks(yx, [f"{a}\n{n.split('/')[0].strip()}" for a, n in zip(h.hipotez, h.crs_adi)], fontsize=7)
+        for i, r in enumerate(h.itertuples()):
+            ax.text(r.bina_ici_yuzde + 0.3, i - 0.18, f"%{r.bina_ici_yuzde:.1f}", va="center", fontsize=7)
+            ax.text(r.osm_medyan_m + 0.3, i + 0.18, f"{r.osm_medyan_m:.1f} m", va="center", fontsize=7)
+        ax.invert_yaxis()
+        ax.set_title("Aday CRS hipotezleri", loc="left", fontsize=10, color=METIN)
+        ax.legend(frameon=False, fontsize=7, loc="lower right")
+        sade(ax)
+        ax = axs[1]
+        pv = kd.pivot(index="dy_m", columns="dx_m", values="bina_ici_yuzde")
+        im = ax.imshow(pv.values, origin="lower", cmap="Reds", extent=(pv.columns.min() - 0.5, pv.columns.max() + 0.5,
+                                                                       pv.index.min() - 0.5, pv.index.max() + 0.5))
+        po = kd.pivot(index="dy_m", columns="dx_m", values="osm_medyan_m")
+        cs = ax.contour(po.columns, po.index, po.values, levels=6, colors="#1757ac", linewidths=0.7)
+        ax.clabel(cs, fontsize=6, fmt="%.1f m")
+        ax.plot(0, 0, "k+", markersize=10)
+        ox, oy, _ = ct["kayma_osm_opt"]
+        ax.plot(ox, oy, "o", mfc="none", mec="#1757ac", markersize=7)
+        cb = fig.colorbar(im, ax=ax, shrink=0.85)
+        cb.set_label("Bina içinde kalan nokta (%)", fontsize=7)
+        ax.set_xlabel("Doğu kayması dx (m)")
+        ax.set_ylabel("Kuzey kayması dy (m)")
+        ax.set_title(f"Artık kayma araması ({ct['secilen']}); kontur: OSM medyanı", loc="left", fontsize=10, color=METIN)
+        fig.suptitle("CAD yatay CRS hipotez testi (V01)", x=0.01, ha="left", fontsize=11, fontweight="bold")
+        kaydet(fig, "g7_crs_hipotez_testi")
+    return []

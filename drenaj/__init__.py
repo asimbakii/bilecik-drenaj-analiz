@@ -17,7 +17,13 @@ Akış ``main.py`` tarafından yönetilir; her alt modül tek bir aşamadan soru
     haritalar    -> 300 DPI haritalar ve grafikler
     rapor        -> akademik PDF rapor
     qgis_proje   -> analiz QGIS projesi (.qgz) ve GeoPackage
+    netcad_ncz   -> Netcad NCZ ikili dosya okuyucusu (bina, plan sınırı, projeksiyon)
+    ek_veri      -> Netcad, OSM, boru envanteri ve EGM2008 jeoit verilerinin yüklenmesi
+    varsayimlar  -> varsayım kaydı (V01-V18): ifade, ön kayıtlı ölçüt, durum, kanıt
+    dogrulama    -> varsayım sınamaları (CRS, düşey datum, jeoit, DEM kaynağı, kırma eşiği)
+    esik_analizi -> eğim-alan analizi (eşik seçiminin ampirik temeli)
+    maruziyet    -> bina, kritik tesis, yol kesişimi, kentsel gerçekçilik, boru envanteri
 """
 
-__version__ = "1.0.0"
+__version__ = "2.0.0"
 MOTOR_ADI = "Bilecik Drenaj Analiz Motoru"

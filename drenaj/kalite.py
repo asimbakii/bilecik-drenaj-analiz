@@ -39,9 +39,10 @@ def ag_denetimleri(bag: Baglam) -> None:
         pencere = h["pencere"].ravel()
         n_hucre = int((S["akarsu"] & pencere).sum())
         ort_adim = pg.length.sum() / max(n_hucre, 1)
-        tamam = 30.0 <= ort_adim <= 30 * np.sqrt(2) + 1
+        dx = abs(h["gt"][1])
+        tamam = dx <= ort_adim <= dx * np.sqrt(2) + 1
         bag.kk(f"Vektör/raster tutarlılığı ({ad})", "GEÇTİ" if tamam else "UYARI",
-               f"hücre başına {ort_adim:.1f} m", "beklenen 30-42,4 m (dik/köşegen)", "Çıktı")
+               f"hücre başına {ort_adim:.1f} m", f"beklenen {dx:.0f}-{dx*np.sqrt(2):.1f} m (dik/köşegen)", "Çıktı")
     # altyapı DEM kapsamında mı
     alt = bag.veri["altyapi"]
     b = bag.veri["dem"]["alan_kapsam"]

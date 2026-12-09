@@ -76,9 +76,12 @@ def _wang_liu(bag: Baglam, giris: Path, dolu: Path, yon: Path | None = None) -> 
               cikti=dolu.name)
 
 
-def _kosullandir(bag: Baglam, giris: Path, ad: str, yon_cikti: Path | None = None) -> dict:
-    """Hibrit hidrolojik koşullandırma: Wang&Liu doldurma -> seçici kırma -> Wang&Liu doldurma."""
+def _kosullandir(bag: Baglam, giris: Path, ad: str, yon_cikti: Path | None = None,
+                 min_derinlik: float | None = None) -> dict:
+    """Hibrit hidrolojik koşullandırma: Wang&Liu doldurma -> seçici kırma -> Wang&Liu doldurma.
+    ``min_derinlik`` verilirse parametredeki kırma derinliği yerine kullanılır (duyarlılık analizi)."""
     P = bag.parametreler
+    min_derinlik = P.kirma_min_derinlik_m if min_derinlik is None else min_derinlik
     C = Y.KLASORLER["calisma"]
     ilk = C / f"{ad}_dolu_yalniz.tif"
     kirik = C / f"{ad}_kirilmis.tif"
@@ -87,9 +90,9 @@ def _kosullandir(bag: Baglam, giris: Path, ad: str, yon_cikti: Path | None = Non
     z, gec, gt, wkt = _oku(giris)
     zd, _, _, _ = _oku(ilk)
     zk, yollar = H.secici_kirma(np.where(gec, z, np.nan), np.where(gec, zd, np.nan), gec,
-                                min_derinlik=P.kirma_min_derinlik_m, max_yol_hucre=P.kirma_max_yol_hucre)
+                                min_derinlik=min_derinlik, max_yol_hucre=P.kirma_max_yol_hucre)
     bag.islem("secici_kirma (Lindsay 2016 hibrit, Dijkstra en düşük kazı maliyeti)", girdi=giris.name,
-              min_derinlik_m=P.kirma_min_derinlik_m, max_yol_hucre=P.kirma_max_yol_hucre,
+              min_derinlik_m=min_derinlik, max_yol_hucre=P.kirma_max_yol_hucre,
               kirilan=sum(y["basarili"] for y in yollar), basarisiz=sum(not y["basarili"] for y in yollar))
     raster_yaz(kirik, np.where(gec, zk, -9999.0).astype(np.float32), gt, wkt, nodata=-9999.0)
     _wang_liu(bag, kirik, son, yon_cikti)

@@ -9,10 +9,12 @@ Seçenekler:
     --test       Önce birim testlerini çalıştır (başarısızsa dur)
     --yeniden    DEM önbelleğini yok say, ön işlemeyi baştan yap
     --qgis-yok   QGIS projesi/yerleşimi üretme (yalnızca GeoPackage + tablolar + harita + rapor)
+    --proje-koku veriler/ ve ciktilar/ klasörlerini içeren kök (varsayılan: kod klasörü)
 
-Akış: veri keşfi → CRS/geometri → DEM ön işleme → 0,5/2,5/5 ha senaryolar →
-Strahler → altyapı/kanalizasyon/bina karşılaştırması → kararlılık → kalite
-kontrol → akademik çıktılar → QGIS doğrulaması. Tüm çıktılar ``ciktilar/``.
+Akış: veri keşfi → doğrulama verileri → CRS hipotez testi → DEM ön işleme ve DEM
+varsayımları → 0,5/2,5/5 ha senaryolar → eşik temeli ve duyarlılık → Strahler →
+altyapı/kanalizasyon/bina/tesis/boru karşılaştırması → kararlılık → kalite kontrol →
+varsayım kaydı ve akademik çıktılar → QGIS doğrulaması. Tüm çıktılar ``ciktilar/``.
 """
 from __future__ import annotations
 
@@ -25,6 +27,13 @@ from pathlib import Path
 
 KOK = Path(__file__).resolve().parent
 sys.path.insert(0, str(KOK))
+
+# --proje-koku, yapılandırma içe aktarılmadan önce ortam değişkenine yazılır
+for _i, _a in enumerate(sys.argv):
+    if _a == "--proje-koku" and _i + 1 < len(sys.argv):
+        import os as _os
+
+        _os.environ["DRENAJ_PROJE_KOKU"] = str(Path(sys.argv[_i + 1]).resolve())
 
 from drenaj import ortam  # noqa: E402
 
@@ -75,6 +84,8 @@ def main(argv=None) -> int:
     ap.add_argument("--test", action="store_true")
     ap.add_argument("--yeniden", action="store_true")
     ap.add_argument("--qgis-yok", action="store_true")
+    ap.add_argument("--proje-koku", default=None,
+                    help="veriler/ ve ciktilar/ klasörlerini içeren kök (varsayılan: kod klasörü)")
     arg = ap.parse_args(argv)
 
     Y.klasorleri_olustur()
@@ -95,10 +106,15 @@ def main(argv=None) -> int:
             LOG.error("Birim testleri başarısız; iş akışı durduruldu.")
             return 2
 
-    from drenaj import (altyapi, crs_geometri, dem, haritalar, kalite, kararlilik, kesif, qgis_proje, rapor,
-                        senaryolar, tablolar)
+    from drenaj import (altyapi, crs_geometri, dem, dogrulama, ek_veri, esik_analizi, haritalar, kalite, kararlilik,
+                        kesif, maruziyet, qgis_proje, rapor, senaryolar, tablolar)
+    from drenaj import varsayimlar as V
 
+    bag.veri["varsayimlar"] = V.varsayilan_kayit()
     temel = {}
+    S2 = "2. CRS ve geometri kontrolü"
+    S4 = "4. Drenaj senaryoları (0,5 / 2,5 / 5 ha)"
+    S6 = "6a. Altyapı (yağmur suyu) karşılaştırması"
 
     def a0():
         nonlocal temel
@@ -107,68 +123,121 @@ def main(argv=None) -> int:
         return BASARILI, f"{len(temel)} kaynak dosya SHA-256 ile kayıt altında"
     adim(bag, "1. Veri keşfi ve doğrulama", a0)
 
-    def a1():
+    def a1b():
         crs_geometri.calisma_kopyalari(bag)
-        crs_geometri.crs_denetimi(bag)
         crs_geometri.calisma_alani(bag)
+        n = ek_veri.ncz_yukle(bag)
+        o = ek_veri.osm_yukle(bag)
+        b = ek_veri.borular_yukle(bag)
+        eksik = [a for a, x in [("Netcad bina", n), ("OSM", o), ("boru envanteri", b), ("jeoit", ek_veri.jeoit_yolu())]
+                 if x is None]
+        return (KISMEN, f"eksik: {', '.join(eksik)}") if eksik else \
+            (BASARILI, f"{len(n['bina'])} bina, {len(o.get('yol', []))} OSM yolu, {len(b)} boru, EGM2008 jeoit")
+    adim(bag, "2a. Doğrulama ve maruziyet verileri (Netcad, OSM, boru, jeoit)", a1b, "1. Veri keşfi ve doğrulama")
+
+    def a1():
+        r = dogrulama.plan_ve_crs_testi(bag)
+        if bag.veri.get("cad_crs", Y.CAD_CRS) != Y.CAD_CRS:
+            crs_geometri.calisma_alani(bag)
+        crs_geometri.crs_denetimi(bag)
         crs_geometri.altyapi_yukle(bag)
         crs_geometri.kapsama_alani(bag)
-        return KISMEN, "CAD CRS (EPSG:5254) geçici varsayım; doğrulanamadı"
-    adim(bag, "2. CRS ve geometri kontrolü", a1, "1. Veri keşfi ve doğrulama")
+        dogrulama.datum_donemi(bag) if "dem" in bag.veri else None
+        v = bag.veri["varsayimlar"]["V01"]
+        return (BASARILI if v.durum == V.DOGRULANDI else KISMEN), f"CAD CRS {r['secilen']}: {v.durum} (V01)"
+    adim(bag, S2, a1, "2a. Doğrulama ve maruziyet verileri (Netcad, OSM, boru, jeoit)")
 
     def a2():
         d = dem.calistir(bag, yeniden=arg.yeniden)
-        return BASARILI, (f"analiz alanı {d['alan_boyut'][0]}×{d['alan_boyut'][1]} hücre; "
-                          f"{len(d['kirma_katmani'])} kırma yolu; katkı alanı NoData'ya değiyor" if d["katki_nodata_temas_hucre_90m"]
-                          else f"{len(d['kirma_katmani'])} kırma yolu")
-    adim(bag, "3. DEM ön işleme", a2, "2. CRS ve geometri kontrolü")
+        dogrulama.datum_donemi(bag)
+        dogrulama.dem_kaynak_testi(bag)
+        dogrulama.dusey_datum_testi(bag)
+        v3, v5 = bag.veri["varsayimlar"]["V03"], bag.veri["varsayimlar"]["V05"]
+        return BASARILI, (f"analiz alanı {d['alan_boyut'][0]}×{d['alan_boyut'][1]} hücre; {len(d['kirma_katmani'])} kırma yolu; "
+                          f"düşey datum {v3.durum} (V03); kaynak sadakati {v5.durum} (V05)")
+    adim(bag, "3. DEM ön işleme ve DEM varsayımları", a2, S2)
 
     def a3():
         senaryolar.calistir(bag)
         oz = bag.veri["senaryo_ozet"]
         return BASARILI, "; ".join(f"{r.senaryo}: {r.toplam_uzunluk_km:.1f} km" for r in oz.itertuples())
-    adim(bag, "4. Drenaj senaryoları (0,5 / 2,5 / 5 ha)", a3, "3. DEM ön işleme")
+    adim(bag, S4, a3, "3. DEM ön işleme ve DEM varsayımları")
+
+    def a3b():
+        esik_analizi.calistir(bag)
+        dogrulama.jeoit_duyarliligi(bag)
+        dogrulama.kirma_duyarliligi(bag)
+        ea = bag.veri["egim_alan"]
+        vv = bag.veri["varsayimlar"]
+        return BASARILI, (f"eğim-alan A_r = {ea['A_r_m2']/1e4:.2f} ha, ΔBIC = {ea['dBIC']:.1f}; jeoit {vv['V04'].durum}; "
+                          f"kırma min Jaccard {bag.veri['kirma_duyarlilik']['jaccard'].min():.3f}")
+    adim(bag, "4b. Eşik temeli ve duyarlılık (eğim-alan, jeoit, kırma)", a3b, S4)
 
     def a4():
         oz = bag.veri["senaryo_ozet"]
         kenar = oz["kenar_etkili_uzunluk_km"].max()
         return (KISMEN if kenar > 0 else BASARILI,
                 f"maks. sıra {', '.join(str(x) for x in oz['maks_strahler'])}" +
-                (f"; {kenar:.1f} km ana kolda katkı alanı eksik pafta nedeniyle kesik" if kenar > 0 else ""))
-    adim(bag, "5. Strahler sınıflandırması", a4, "4. Drenaj senaryoları (0,5 / 2,5 / 5 ha)")
+                (f"; {kenar:.1f} km ana kolda katkı alanı eksik pafta nedeniyle kesik (V09)" if kenar > 0 else ""))
+    adim(bag, "5. Strahler sınıflandırması", a4, S4)
 
     def a5():
         altyapi.calistir(bag)
-        return BASARILI, "yağmur suyu hatları, rögar, ızgara, olası menfez (4 hat)"
-    adim(bag, "6a. Altyapı (yağmur suyu) karşılaştırması", a5, "4. Drenaj senaryoları (0,5 / 2,5 / 5 ha)")
+        alt = bag.veri["altyapi_sonuc"]
+        return BASARILI, f"{alt['hat'].nunique()} hat; " + ", ".join(
+            f"{Y.SINIF_ADLARI[s]} {n}" for s, n in alt["sinif"].value_counts().items())
+    adim(bag, S6, a5, S4)
 
     def a6():
-        n = int((bag.veri["altyapi_sonuc"]["sinif"] == "kanalizasyon").sum())
-        if n == 0:
+        alt = bag.veri["altyapi_sonuc"]
+        k = alt[alt["sinif"] == "kanalizasyon"]
+        if not len(k):
             return VERI_BEKLIYOR, "kanalizasyon öğesi yok"
-        return KISMEN, f"yalnızca {n} CAD parçası (GH1, KH3); asıl ağ 'Altyapılar' XREF'lerinde (eksik)"
-    adim(bag, "6b. Kanalizasyon karşılaştırması", a6, "6a. Altyapı (yağmur suyu) karşılaştırması")
+        return KISMEN, (f"yalnızca {len(k)} CAD parçası ({', '.join(sorted(k['hat'].unique()))}); "
+                        "asıl ağ 'Altyapılar' XREF'lerinde (eksik)")
+    adim(bag, "6b. Kanalizasyon karşılaştırması", a6, S6)
 
     def a7():
-        oz = altyapi.bina_calistir(bag)
+        oz = maruziyet.bina(bag)
         if oz is None:
-            return VERI_BEKLIYOR, f"bina verisi yok; modül hazır ({Y.BINA_KLASORU.relative_to(KOK)}/ klasörüne gpkg/shp eklenince çalışır)"
-        return BASARILI, f"{int(oz['bina_sayisi'].iloc[0])} bina"
-    adim(bag, "6c. Bina karşılaştırması", a7, "4. Drenaj senaryoları (0,5 / 2,5 / 5 ha)")
+            return VERI_BEKLIYOR, "bina verisi yok (veriler/bina/*.NCZ)"
+        r = oz.iloc[min(1, len(oz) - 1)]
+        return BASARILI, (f"{int(r['bina_sayisi'])} bina; {r['senaryo']}: {int(r['akim_yolu_kesen_bina'])} bina akım yolu ile "
+                          f"kesişiyor, {int(r['bina_30m_ici'])} bina ≤30 m")
+    adim(bag, "6c. Bina maruziyeti", a7, S4)
+
+    def a7b():
+        t = maruziyet.kritik_tesisler(bag)
+        y = maruziyet.yol_kesisimleri(bag)
+        g = maruziyet.kentsel_gerceklik(bag)
+        maruziyet.menfez_testi(bag)
+        if t is None and y is None:
+            return VERI_BEKLIYOR, "OSM/Netcad tesis verisi yok"
+        n_t = len(bag.veri.get("tesis_sonuc", []))
+        n_y = bag.veri["yol_kesisim"].groupby("senaryo").size().to_dict() if y is not None else {}
+        return BASARILI, f"{n_t} kritik tesis; yol × akım yolu kesişimi {n_y}"
+    adim(bag, "6d. Kritik tesis, yol kesişimi ve kentsel gerçekçilik", a7b, S6)
+
+    def a7c():
+        r = maruziyet.borular(bag)
+        if r is None:
+            return VERI_BEKLIYOR, "boru envanteri yok"
+        il = r["iliski"]
+        return BASARILI, (f"envanterin %{r['boru_cad_yuzde']:.0f}'i CAD yağmur suyu hattıyla örtüşüyor; çap ↔ katkı alanı "
+                          f"ρ = {il.get('rho_cap_katki', float('nan')):.2f}")
+    adim(bag, "6e. Boru envanteri", a7c, S6)
 
     def a8():
         kararlilik.calistir(bag)
-        ek = bag.veri["kararlilik"].get("ekip")
-        if ek is None:
-            return KISMEN, "ekip senaryosu karşılaştırılamadı"
-        return KISMEN, "model senaryoları kararlılığı tamam; ekip senaryoları özdeş (1/3 benzersiz), sınıf anlamı belirsiz"
-    adim(bag, "7. Senaryo kararlılık analizi", a8, "6a. Altyapı (yağmur suyu) karşılaştırması")
+        v12 = bag.veri["varsayimlar"]["V12"]
+        return KISMEN if v12.durum != V.DOGRULANDI else BASARILI, f"model senaryoları tamam; ekip senaryoları: {v12.durum} (V12)"
+    adim(bag, "7. Senaryo kararlılık analizi", a8, S6)
 
     def a9():
         kalite.ag_denetimleri(bag)
         k = kalite.ozet(bag)
         return (HATA if k.get("KALDI") else BASARILI), f"{k}"
-    adim(bag, "8. Kalite kontrol", a9, "4. Drenaj senaryoları (0,5 / 2,5 / 5 ha)")
+    adim(bag, "8. Kalite kontrol", a9, S4)
 
     def a10():
         y1 = haritalar.haritalar(bag)
@@ -233,14 +302,14 @@ def main(argv=None) -> int:
     ciktilar = {}
     for p in sorted(Y.CIKTI.rglob("*")):
         if p.is_file() and "_calisma" not in p.parts and p.suffix not in (".log",):
-            ciktilar[str(p.relative_to(KOK))] = {"sha256": sha256(p), "bayt": p.stat().st_size}
+            ciktilar[str(p.relative_to(Y.PROJE_KOKU))] = {"sha256": sha256(p), "bayt": p.stat().st_size}
     env = bag.veri.get("envanter", {})
     provenans = {
         "motor": {"ad": MOTOR_ADI, "surum": __version__, "komut": " ".join(sys.argv)},
         "zaman": {"baslangic": bag.baslangic, "bitis": bitis},
         "ortam": ORTAM, "surumler": bag.surumler,
         "parametreler": vars(bag.parametreler),
-        "crs": {"cad_varsayim": Y.CAD_CRS, "analiz": Y.ANALIZ_CRS, **bag.veri.get("crs", {})},
+        "crs": {"cad_beklenen": Y.CAD_CRS, "cad_secilen": bag.veri.get("cad_crs"), "analiz": Y.ANALIZ_CRS, **bag.veri.get("crs", {})},
         "veri_kaynaklari": env,
         "butunluk_temeli_sha256": temel,
         "algoritmalar": [
@@ -249,15 +318,21 @@ def main(argv=None) -> int:
             {"ad": "D8 akış yönü (O'Callaghan & Mark 1984)", "uygulama": "drenaj.hidroloji.d8_yonleri", "surum": __version__},
             {"ad": "Akış birikimi (gerçek hücre alanı)", "uygulama": "drenaj.hidroloji.akis_birikimi", "surum": __version__},
             {"ad": "Strahler (1957)", "uygulama": "drenaj.hidroloji.strahler", "surum": __version__},
+            {"ad": "Netcad NCZ okuyucu (tersine mühendislik)", "uygulama": "drenaj.netcad_ncz", "surum": __version__},
+            {"ad": "Eğim-alan analizi (roll-over, iki parçalı regresyon, BIC, bootstrap)", "uygulama": "drenaj.esik_analizi", "surum": __version__},
+            {"ad": "Varsayım sınamaları V01-V18", "uygulama": "drenaj.dogrulama / drenaj.varsayimlar", "surum": __version__},
             {"ad": "Geometri işlemleri", "uygulama": "GEOS/shapely", "surum": bag.surumler.get("shapely")},
             {"ad": "Koordinat dönüşümü", "uygulama": "PROJ/pyproj", "surum": bag.surumler.get("proj")},
         ],
         "islem_kaydi": bag.islemler,
         "adimlar": [vars(a) for a in bag.adimlar],
         "kalite_kontrol": bag.kalite,
+        "varsayimlar": V.sozluk(bag),
+        "ek_veri_kaynaklari": {"netcad": (bag.veri.get("ncz") or {}).get("dosyalar"),
+                               "osm": (bag.veri.get("osm") or {}).get("meta")},
         "uyarilar": bag.uyarilar,
         "ciktilar": ciktilar,
-        "log": str(log_yolu.relative_to(KOK)),
+        "log": str(log_yolu.relative_to(Y.PROJE_KOKU)),
     }
     json_yaz(Y.KLASORLER["kayit"] / "provenans.json", provenans)
     json_yaz(Y.KLASORLER["kayit"] / "kalite_kontrol.json", bag.kalite)
@@ -265,6 +340,8 @@ def main(argv=None) -> int:
     for a in bag.adimlar:
         anahtar = {BASARILI: "basarili", KISMEN: "kismen", VERI_BEKLIYOR: "veri_bekliyor"}.get(a.durum, "hata_atlandi")
         durum[anahtar].append({"adim": a.ad, "aciklama": a.aciklama})
+    json_yaz(Y.KLASORLER["kayit"] / "varsayim_kaydi.json", V.sozluk(bag))
+    durum["varsayimlar"] = [{"kod": v["kod"], "konu": v["konu"], "durum": v["durum"]} for v in V.sozluk(bag)]
     durum["ekipten_beklenen_veriler"] = [{"veri": a, "aciklama": b, "konum": c} for a, b, c in Y.BEKLENEN_VERILER]
     json_yaz(Y.KLASORLER["kayit"] / "durum_raporu.json", durum)
     md = ["# İşlem Durum Raporu", f"_{bitis}_ · {MOTOR_ADI} v{__version__}", ""]
@@ -273,6 +350,9 @@ def main(argv=None) -> int:
         md.append(f"## {baslik}")
         md += [f"- **{x['adim']}** — {x['aciklama']}" for x in durum[k]] or ["- (yok)"]
         md.append("")
+    md.append("## Varsayım kaydı")
+    md += [f"- **{x['kod']} {x['konu']}** — {x['durum']}" for x in durum["varsayimlar"]]
+    md.append("")
     md.append("## Ekipten beklenen veriler")
     md += [f"- {x['veri']}: {x['aciklama']}" for x in durum["ekipten_beklenen_veriler"]]
     (Y.KLASORLER["kayit"] / "durum_raporu.md").write_text("\n".join(md), encoding="utf-8")
